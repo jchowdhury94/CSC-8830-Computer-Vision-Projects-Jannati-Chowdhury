@@ -1,4 +1,4 @@
-"""LOCAL visitor application: calibration (F8 chunked upload -> review -> accept), room videos, frame selection, boundary annotation, Wall A and Wall B measurement.
+"""LOCAL visitor application: calibration (the application chunked upload -> review -> accept), room videos, frame selection, boundary annotation, Wall A and Wall B measurement.
 
 Run:   python run_f8_integrated_app.py   (the Question 3 folder under Modules/Module_7; binds to 127.0.0.1 only)
 STANDALONE: deliberately not part of the main website (home.py / Pages/app_module7.py, which shows only a local setup guide); it uses only ``f8i_`` session keys.
@@ -27,12 +27,12 @@ ss = st.session_state
 def get_service():
     """One service per server process (uploads are owned per session token).  Imported lazily on the first run of the app."""
     from calibration_runner import RunnerLimits
-    from chunk_store import ChunkStore, env_limits
+    from chunk_store import ChunkStore, calibration_limits
     from f8_visitor_service import VisitorCalibrationService
     from result_store import ResultStore
     from room_videos import ALL_ROOM_SLOTS, room_limits
-    store, results = ChunkStore(env_limits()), ResultStore()
-    room_store = ChunkStore(room_limits(), slots=ALL_ROOM_SLOTS, root_prefix="f8_room_videos_")   # F8.31A: separate bounded temp dir, never shared with calibration uploads
+    store, results = ChunkStore(calibration_limits()), ResultStore()
+    room_store = ChunkStore(room_limits(), slots=ALL_ROOM_SLOTS, root_prefix="f8_room_videos_")   # Separate bounded temp dir, never shared with calibration uploads
 
     def sweeper():
         n = 0

@@ -1,388 +1,304 @@
 # Module 7 – Stereo Vision
 
-## 1. Overview
+Module 7 estimates real-world sizes from a calibrated pair of cameras, using stereo photographs and stereo video. All methods are **classical
+computer vision** (OpenCV and NumPy); no machine-learning or deep-learning model is used.
 
-Module 7 uses a calibrated pair of cameras to measure real-world sizes from stereo images and stereo video. Both questions use **classical
-computer vision only** (OpenCV and NumPy); no machine-learning or deep-learning model is used.
+Public website: <https://jannati-chowdhury-computer-vision-projects.streamlit.app/> (open **Module 7 – Stereo Vision**).
 
-| Question | Task | Directory |
+## 1. Assignment Objectives and Experiments
+
+| Question | Objective | Implementation |
 |---|---|---|
-| **Question 1 – Calibrated Stereo Object Measurement** | Estimate the Z-depth, width and height of a rectangular object (a notebook) from two calibrated photographs. | [`object_measurement_question_1/`](object_measurement_question_1/) |
-| **Question 3 – Room Measurement Using Stereo Videos** | Estimate a room's width, length and height from stereo videos, in two stages: Wall A (width and height) and Wall B (length). | [`room_measurement_question_3/`](room_measurement_question_3/) |
+| **1 – Calibrated Stereo Object Measurement** | Calibrate a stereo camera pair and estimate the Z-depth, width and height of a rectangular object (a notebook). | Saved experiment and an interactive visitor workflow on the website. |
+| **2 – Uncalibrated Stereo** | Mathematical derivation. | Handwritten and **submitted separately**; there is no code, experiment or website page for it in this repository. |
+| **3 – Room Measurement Using Stereo Videos** | Estimate the width, length and height of a rectangular room from stereo videos. | Saved experiment on the website; interactive visitor workflow in a local application. |
 
-Both experiments use the same two phones, an iPhone Air (left camera) and an iPhone 17 Pro Max (right camera), and both rely on the shared
-stereo calibration package [`stereo_measure/`](stereo_measure/).
+Both experiments use an **iPhone Air** as the left camera and an **iPhone 17 Pro Max** as the right camera.
 
 ## 2. Directory Structure
 
 ```text
 Modules/Module_7/
 ├── README.md
-├── .gitignore                          rules that keep the private photographs and recordings out of Git
-├── stereo_measure/                     SHARED stereo calibration and measurement package
-├── object_measurement_question_1/      Question 1
-│   ├── calibration/                    model_b/ (stored calibration), corrected_corners/ (30 checkerboard pairs)
-│   ├── selections/                     approved notebook corners (pair_1/2/3_corners.json)
-│   ├── display/                        reduced photographs shown by the website
-│   ├── outputs/                        saved measurement tables and visualizations
-│   ├── reference/                      reference values used by verify_pipeline.py
-│   ├── data/                           original photographs (private, not in Git)
-│   └── run_calibration.py, run_measurement.py, verify_pipeline.py, make_display_images.py
-└── room_measurement_question_3/        Question 3
-    ├── room_measurement/               estimation, validation and visitor-measurement code (see its README)
-    ├── visitor_workflow/               standalone visitor application (upload, frames, annotation, measurement)
-    ├── f8_chunk_poc/                   chunked video upload, calibration worker and resource budget (used by the visitor application)
-    ├── annotation_ui/                  boundary-annotation helper
-    ├── calibration/room_video/         room-video calibration file (both phones, 2160 × 3840)
-    ├── outputs/room_measurement/       accepted results, display images and the ten playback videos
-    ├── data/                           original room recordings (private, not in Git)
+├── stereo_measure/                  shared stereo calibration, triangulation and measurement package
+├── object_measurement_question_1/   Question 1
+│   ├── calibration/                 saved stereo calibration (model_b/) and checkerboard corners of 30 image pairs
+│   ├── selections/                  saved object corners of the three notebook pairs
+│   ├── outputs/                     saved measurement tables and visualizations
+│   ├── display/                     reduced photographs shown by the website
+│   ├── reference/                   reference values used by verify_pipeline.py
+│   └── *.py                         calibration, measurement, verification and display-image scripts
+└── room_measurement_question_3/     Question 3
+    ├── room_measurement/            estimation code, saved annotations (config/), tests and technical README
+    ├── visitor_workflow/            local visitor application
+    ├── f8_chunk_poc/                video upload, calibration worker and memory limits used by the application
+    ├── annotation_ui/               boundary-annotation helper used by the application
+    ├── calibration/room_video/      room-video calibration of both cameras
+    ├── outputs/room_measurement/    saved results, display images and playback videos
     └── run_room_measurement.py, run_f8_integrated_app.py
 ```
 
-**Shared package.** `stereo_measure/` holds the calibration, undistortion, triangulation and corner-measurement code. Question 1 uses it
-directly, the Question 3 visitor workflow reuses its calibration routines, and Module 2's visitor calibration imports its single-photo
-helpers. It therefore stays at the Module 7 root. Its paths (`stereo_measure/config.py`) point at `object_measurement_question_1/`.
+The website page is `Pages/app_module7.py`; `run_local.py` (repository root) starts the website and the local application together.
 
-Outside this directory: `Pages/app_module7.py` is the Streamlit page; `home_navigation.py` and `select_cards.py` provide the shared
-navigation row and selection cards; `run_local.py` and `local_mode.py` are the local launcher; tests are in `tests/` (repository root) and in
-the `tests/` folders of `room_measurement_question_3/`.
+## 3. Question 1 – Calibrated Stereo Object Measurement
 
-## 3. Using the Application
-
-Open **Module 7 – Stereo Vision** (`/module-7`). Every page has a top row with a Back arrow, **Home** and a breadcrumb.
-
-```text
-Module 7
-├── View My Experiments & Results
-│   ├── Calibrated Stereo Object Measurement      the author's Question 1 experiment and results
-│   └── Room Measurement Using Stereo Videos      the author's Question 3 experiment and results
-└── Run Your Own Experiment
-    ├── Calibrated Stereo Object Measurement      calibrate (or load a calibration) and measure an object in your own photographs
-    └── Room Measurement Using Stereo Videos
-        ├── Setup Instructions                    inline, collapsed by default: how to run the experiment on your computer
-        └── Run Your Experiment (Local Only)      opens the standalone application (see section 7)
-            └── Camera Calibration
-                ├── Calibrate My Cameras          perform a new stereo camera calibration
-                └── Upload Saved Calibration      use an existing camera calibration file
-```
-
-**Local-only requirement.** The public website shows the saved results of both experiments and the Setup Instructions, but it does not
-process visitor videos: full-resolution (4K) stereo videos need more memory than the free hosting plan provides. **Run Your Experiment (Local
-Only)** is therefore disabled on the public website and enabled only when the website is started with `python run_local.py` on your own
-computer. It then opens the standalone room-measurement application **in the same browser tab**; that application's Back arrow, **Home** and
-breadcrumb links return to the corresponding website pages.
-
-**One workflow after calibration.** **Calibrate My Cameras** and **Upload Saved Calibration** are two ways of obtaining a calibration. Both lead
-to the same review-and-accept step, and after a calibration is accepted both paths continue through exactly the same room-measurement workflow:
-video upload, frame selection, wall-boundary annotation, Wall A, Wall B and the final results.
-
-## 4. Question 1 – Calibrated Stereo Object Measurement
-
-### 4.1 Objective and approach
-
-Question 1 measures the Z-depth, width and height of a rectangular object from two photographs taken by a calibrated left/right camera pair.
-It uses checkerboard stereo calibration, lens-distortion removal, linear triangulation (`cv2.triangulatePoints`) and 3D Euclidean edge
-lengths. Nothing is rescaled to a known object size; the only metric scale comes from the checkerboard square size used in calibration.
-
-Question 1 has two sides:
-
-- **The author's saved experiment ("Model B").** An iPhone Air (left) and an iPhone 17 Pro Max (right) were calibrated from 30 checkerboard
-  pairs (8 × 6 inner corners, 20 mm squares) and used to measure a 305 × 215 mm notebook (including the red spine) in three stereo pairs.
-  It is shown under **View My Experiments & Results**.
-- **An interactive visitor workflow** under **Run Your Own Experiment**, in which a visitor loads or computes their own stereo calibration and
-  measures a rectangle in their own photographs. **Visitor measurements never use Model B**: without a loaded or computed calibration,
-  measurement is unavailable.
-
-### 4.2 Method (Model B)
-
-1. **Calibration.** `cv2.calibrateCamera` per camera (k1, k2 only; `FIX_K3 | ZERO_TANGENT_DIST`), then `cv2.stereoCalibrateExtended` with
-   `FIX_INTRINSIC` on all 30 pairs. This gives K and D for each camera and the stereo R and T (baseline 226.09 mm).
-2. **Corners.** Four approved corners (top-left, top-right, bottom-right, bottom-left) per photograph, in original-resolution pixels
-   (`selections/`).
-3. **Triangulation.** Each pixel is undistorted with its camera's K and D; the two viewing rays are intersected with P1 = [I | 0] and
-   P2 = [R | T] (no rectification), giving X, Y, Z in millimetres in the left-camera frame.
-4. **Z-depth.** The Z coordinate of each triangulated corner (distance along the left optical axis).
-5. **Size.** Euclidean edge lengths √(dX² + dY² + dZ²); width is the mean of the top and bottom edges, height the mean of the left and right
-   edges.
-6. **Validation.** Errors against 305 × 215 mm, used only for reporting.
-
-### 4.3 Results (Model B)
-
-| Pair | Mean Z (mm) | Width (mm) | Height (mm) | Width error | Height error |
-|---|---|---|---|---|---|
-| 1 | 789.4 | 301.9 | 212.0 | −3.1 mm (−1.01%) | −3.0 mm (−1.37%) |
-| 2 | 779.0 | 300.5 | 208.9 | −4.5 mm (−1.49%) | −6.1 mm (−2.82%) |
-| 3 | 767.0 | 299.9 | 213.1 | −5.1 mm (−1.66%) | −1.9 mm (−0.88%) |
-
-Pairs 1 and 2 use the original approved corners; pair 3 uses a refined bottom-right corner. All points have positive depth in both cameras.
-All six dimensions are shorter than the known size, by between 0.9% and 2.8%; the reasons were not isolated in this experiment. The saved
-figures, tables, corner selections and the calibration reference are shown on the results page, which reads only files committed to Git
-(`calibration/model_b/`, `selections/`, `outputs/`, `display/`, `reference/`) and does not need the original photographs.
-
-### 4.4 Visitor workflow
-
-The visitor workflow follows five steps; selecting a calibration option runs nothing by itself.
-
-1. **Calibration.** *Load Saved Calibration* loads a `.npz` file exported earlier; *Calibrate New Camera Setup* computes one from checkerboard
-   photographs. For a new calibration, enter the checkerboard's inner corners (3–40 each) and square size (0.5–1000 mm), upload 8–50 left/right
-   pairs (JPEG or PNG; at least 8 valid pairs are needed, 15–30 are recommended, with the board tilted and at varied distances), and run the
-   calibration. Photographs are analysed in the session only and are not saved.
-2. **Object photographs.** Upload a left and a right photograph. An image size that differs from the calibration is an error; differing camera
-   metadata is a warning.
-3. **Corner selection.** Select the four corners in the order top-left, top-right, bottom-right, bottom-left on each image. Each click opens a
-   zoomed view in which the marker is dragged to the exact corner; corners are mapped back to original-resolution pixels. Optional actual-size
-   fields allow the result to report an error.
-4. **Depth, width and height.** The app undoes each camera's lens distortion, triangulates in the left-camera frame and reports the corner
-   Z-depths, the four edge lengths, the width and height, and the 3D coordinates. Non-blocking warnings flag a non-convex quadrilateral, very
-   unequal opposite edges, a large epipolar distance, or depth outside the calibration's range.
-5. **Results and reset.** *Measure Another Image* keeps the calibration; *Reset All* returns the visitor session to its first-visit state;
-   *Clear Calibration* removes the calibration and everything that depends on it. None of these modify Model B or the saved experiment.
-
-**Calibration quality checks.** A new calibration reports per-camera and stereo reprojection RMS, the epipolar residual, the baseline,
-per-pair residuals with outlier flags, recovered board distances and the distortion model chosen by cross-validation. Warnings are heuristic
-and never block the result.
-
-**Calibration NPZ files.** A finished calibration can be downloaded as `.npz` (format defined in `stereo_measure/calibration_io.py`; at most
-1 MB when loaded). The loader never unpickles data, checks every field's type, shape and range, and recomputes the derived geometry from K, D,
-R and T. A file that passes validation is well-formed and self-consistent; that does not prove the calibration is accurate or authentic.
-
-## 5. Question 3 – Room Measurement Using Stereo Videos
-
-### 5.1 Objective and experimental setup
-
-Question 3 is **one room-measurement experiment conducted in two stages**: **Wall A** estimates the room's width and height from two
-viewpoints (four videos), and **Wall B** estimates its length from three viewpoints (six videos). Together the room was recorded from five
-viewpoints, giving ten video recordings that form five stereo pairs. It is an approximate, educational experiment, not a precision
-room-measurement system.
+### 3.1 Experimental setup
 
 | | |
 |---|---|
-| Left camera | iPhone Air, 1× rear camera |
-| Right camera | iPhone 17 Pro Max, 1× rear camera |
-| Video | 2160 × 3840 (portrait), 30 fps |
-| Physical baseline | 225 mm, held fixed in the estimator |
-| Calibration | `room_measurement_question_3/calibration/room_video/room_video_recipe_a_calibration.json`: intrinsics and 5-term distortion of both phones at 2160 × 3840, fitted from checkerboard corners (8 × 6 inner corners, 20 mm squares) in calibration videos. The stereo extrinsics stored in that file are kept for provenance only; the rig pose is re-estimated from the wall videos. |
+| Left / right camera | iPhone Air / iPhone 17 Pro Max |
+| Photograph size | 4284 × 5712 px |
+| Calibration data | 30 stereo checkerboard pairs, 8 × 6 inner corners, 20 mm squares |
+| Physically measured baseline | 225 mm |
+| Baseline estimated by calibration | 226.09 mm (used for triangulation) |
+| Object | Notebook, 305 × 215 mm including its red spine |
+| Measurement trials | Three stereo image pairs |
 
-### 5.2 Methodology
+Calibration RMS reprojection error: 1.211 px (left), 1.302 px (right), 4.873 px (stereo).
 
-The website's **How It Works — Methodology** section presents the same eleven steps with their equations.
+### 3.2 Method
 
-1. **Stereo Video Acquisition and Frame Selection.** Frames are extracted from the recordings; each frame set holds a left and a right image
-   for every viewpoint. *Wall A:* five frame sets from different parts of the videos, chosen for sharpness with the Laplacian-variance measure.
-   *Wall B:* frames 60, 150 and 240 of all six videos, giving three frame sets.
-2. **Camera Model and Calibration.** Both cameras are calibrated from checkerboard videos (focal lengths, principal points, lens distortion);
-   the cameras' relative pose is a rotation R and translation T with the measured 225 mm baseline, under the projection model s·x̃ = K(RX + T).
-3. **SIFT Feature Detection and Matching.** SIFT features are matched with Lowe's ratio test and mutual matching. *Wall A:* ratio 0.75 between
-   stereo images and 0.85 between viewpoints, giving 805 four-image feature tracks. *Wall B:* ratio 0.75 between stereo images and 0.90 between
-   neighbouring viewpoints.
-4. **Epipolar Geometry and Stereo Pose Estimation.** The essential matrix E = [T]ₓR relates corresponding points. An eight-point estimate is
-   refined with Sampson distance and a Tukey biweight, with the baseline fixed. *Wall A:* one shared stereo pose is estimated and refined from
-   18,600 stereo matches and the four-view tracks (robust residual scale 0.27 px, 95.4% inliers). *Wall B:* a separate stereo pose is estimated
-   for each of the three viewpoints.
-5. **3D Triangulation.** Matched points are triangulated with the Direct Linear Transform; only points with depth between 0.8 m and 20 m and
-   reprojection and epipolar errors below 1.5 pixels are kept. These points support the floor plane and the registration; they are not used
-   directly as wall corners.
-6. **Floor-Plane Estimation.** Reconstructed points near the bottom of each image give an initial plane by principal component analysis,
-   refined by iteratively reweighted least squares: nᵀX + d = 0 with ‖n‖ = 1.
-7. **Wall-Boundary Annotation and Line Fitting.** *Wall A:* approximate vertical wall edges and ceiling edges are marked manually; image
-   gradients and robust line fitting refine them to sub-pixel precision. *Wall B:* two points are marked manually along each required vertical
-   wall edge and define the boundary lines directly; the middle viewpoint is used for registration and needs no annotations.
-8. **Geometric Corner Estimation.** Each boundary line is back-projected to a plane; the intersection of the left- and right-camera planes
-   gives the vertical wall edge, and its intersection with the floor plane gives the bottom corner. *Wall A:* bottom and top corners are
-   estimated (the top corner from the viewing ray through the ceiling intersection and the vertical edge). *Wall B:* only the two bottom end
-   corners are needed. Partially hidden corners are thereby estimated without being seen in both cameras.
-9. **Multi-View Registration Using RANSAC.** Each viewpoint's points are in their own coordinate system. RANSAC (1,500 iterations, three-point
-   samples, 40 mm inlier threshold) finds reliable matching 3D points and singular value decomposition gives the rotation and translation that
-   align the viewpoints. *Wall A:* viewpoint 1 is aligned with viewpoint 2. *Wall B:* viewpoints 1 and 3 are aligned with viewpoint 2.
-10. **Room Dimension Estimation.** In the common frame, dimensions are Euclidean distances. *Wall A:* the width is the distance between the two
-    registered bottom corners and the height is the mean of the two corner heights. *Wall B:* the length is the distance between the two end
-    corners after alignment with the middle viewpoint. Final values average the successful frame sets.
-11. **Measurement Uncertainty and Consistency.** *Wall A:* four independent sources (frame selection and matching, the pose-estimation
-    method, boundary placement and, as an assumed perturbation, the camera intrinsics) are combined in quadrature, σ = √(Σσₖ²), and reported as
-    an approximate 95% interval, estimate ± 1.96σ. *Wall B:* the three frame sets show frame-to-frame consistency (a spread of about 2.1 cm);
-    because they share one set of annotations this is not a measurement uncertainty, and **no confidence interval is calculated for Wall B**.
+1. **Stereo Camera Calibration.** Each camera is calibrated from the checkerboard corners (`cv2.calibrateCamera`; radial coefficients k1 and
+   k2, with k3 and tangential distortion fixed at zero). `cv2.stereoCalibrateExtended` with fixed intrinsics then estimates the rotation R and
+   translation T between the cameras.
+2. **Stereo Image Acquisition.** The notebook is photographed with the calibrated pair at three positions and orientations.
+3. **Corresponding Corner Selection.** The same four corners (top-left, top-right, bottom-right, bottom-left) are selected manually in both
+   images.
+4. **3D Reconstruction and Z-Depth Estimation.** The selected pixels are undistorted and triangulated (`cv2.triangulatePoints`) with
+   P_L = [I | 0] and P_R = [R | T]. The Z-depth is the corner coordinate along the left camera's optical axis.
+5. **Object Dimension Estimation.** Edge lengths are 3D Euclidean distances. Width is the mean of the top and bottom edges; height is the
+   mean of the left and right edges.
+6. **Measurement Validation.** The estimates are compared with the physically measured dimensions, which are not used in the estimation. The
+   only metric scale comes from the checkerboard square size.
 
-The estimation code is in `room_measurement_question_3/room_measurement/` (see its [README](room_measurement_question_3/room_measurement/README.md)).
-No measured room dimension or camera height enters any estimation step; the tape measurements are compared with the estimates only afterwards.
+### 3.3 Results
 
-### 5.3 Results
+| Pair | Mean Z-depth (mm) | Width (mm) | Height (mm) | Width: absolute percentage error | Height: absolute percentage error |
+|---|---:|---:|---:|---:|---:|
+| 1 | 789.39 | 301.93 | 212.05 | 1.01% | 1.37% |
+| 2 | 779.04 | 300.46 | 208.95 | 1.49% | 2.82% |
+| 3 | 767.03 | 299.94 | 213.10 | 1.66% | 0.88% |
 
-The estimates were written first and compared with the tape-measured dimensions afterwards. The actual width, length and height were measured
-with a tape measure.
+Mean absolute percentage error over the three pairs: **1.38% (width)** and **1.69% (height)**.
 
-| Dimension | Estimated | Actual | Absolute error | Percentage error |
-|---|---:|---:|---:|---:|
-| Width (Wall A) | 287.96 cm | 290.00 cm | 2.04 cm | 0.70% |
-| Length (Wall B) | 380.23 cm | 393.70 cm | 13.47 cm | 3.42% |
-| Height (Wall A) | 238.02 cm | 240.00 cm | 1.98 cm | 0.82% |
+### 3.4 Visitor workflow
 
-Overall (n = 3): **MAE 5.83 cm, MAPE 1.65%, RMSE 7.95 cm.** The approximate room dimensions are **288 × 380 × 238 cm** (width × length × height).
-All three estimates are slightly shorter than the tape measurements.
+Open **Module 7 > Run Your Own Experiment > Calibrated Stereo Object Measurement**. The six steps are the same as above.
 
-- **Wall A uncertainty.** The approximate 95% intervals are 265.6–310.3 cm for the width and 218.8–257.3 cm for the height, and both tape
-  measurements lie inside them. The camera-intrinsics term dominates (1σ of 10.7 cm in width and 9.4 cm in height, against 1.9, 1.9 and 3.0 cm
-  for the three other width sources and 1.7, 1.6 and 1.7 cm for height); its perturbation sizes were assumed, not measured. Systematic annotation
-  errors, additional lens-model errors and camera movement between unsynchronised frames are not included.
-- **Wall B consistency.** The three frame sets (frames 60, 150 and 240) gave 379.09, 381.20 and 380.40 cm (mean 380.23 cm). The saved values
-  are the regression references of the test suite, which reproduces them to within ±5 mm per frame set; that tolerance measures algorithmic
-  reproducibility and is not a claim about accuracy in the room.
+1. **Calibration.** Upload a calibration file saved earlier (`.npz`, at most 1 MB), or calibrate a new camera setup: enter the checkerboard's
+   inner corners (3–40 per side) and square size (0.5–1000 mm) and upload 8–50 left/right photograph pairs (at least 8 valid pairs;
+   15–30 recommended). The finished calibration can be downloaded and uploaded again later.
+2. **Photographs.** Upload one left and one right photograph (JPEG or PNG, at most 30 MB each) with the calibration's image size.
+3. **Corners.** Select the four corners in each image; a zoomed view allows precise placement.
+4. **Reconstruction.** Obtain the 3D corner coordinates and the mean Z-depth.
+5. **Dimensions.** Obtain the width, height and edge lengths.
+6. **Validation (optional).** Enter the actual width and height to obtain the absolute and absolute percentage errors.
 
-### 5.4 Limitations
+Visitor measurements use only the visitor's calibration, never the saved experiment's calibration, and do not modify the saved results.
 
-- The left (iPhone Air) camera cannot see the ceiling corners, so the top corners are inferred from the right camera's rays only; one bottom
-  corner is partly hidden and is inferred from the stereo-derived vertical line and the floor plane. The inference assumes vertical walls and a
-  planar floor.
-- The camera intrinsics dominate the uncertainty; an alternative calibration fit of the same cameras moved the Wall A width by about −9%
-  (recorded in `estimation_result.json`). The relative stereo yaw is only weakly observable from epipolar geometry, so a low epipolar residual
-  does not by itself prove a correct metric reconstruction.
-- Results depend on boundary-annotation precision, and the frame sets of one rig placement are correlated captures, not independent
-  experiments.
-- Accuracy was validated on one room with one pair of phones. Other recordings may give inaccurate results or be refused with an explanation.
+## 4. Question 3 – Room Measurement Using Stereo Videos
 
-### 5.5 Visitor-Workflow Validation (Separate from the Accepted Results)
+The experiment has two measurement stages: **Room Width and Height Measurement** on one wall, and **Room Length Measurement** on an adjacent
+wall.
 
-This subsection is **not part of the accepted experimental results** above. The author ran both walls once through the standalone visitor
-application on the same recordings and the room-video calibration, entering the boundaries manually through the application's frame view. That
-single, manually recorded run gave about 285.4 × 235.6 cm for Wall A and 377.99, 388.79 and 383.92 cm (mean 383.6 cm) for the Wall B frame
-sets, against 287.96 × 238.02 cm and 379.09, 381.20 and 380.40 cm (mean 380.23 cm) in the accepted results. The run was not scripted, so
-**these application figures cannot be independently reproduced from the tracked files**; they are recorded only as a transparency check of the
-visitor workflow.
+### 4.1 Experimental setup
 
-Replaying the saved Wall B annotation coordinates through the same code reproduces the accepted Wall B values (the opt-in real-recording test in Section 8 checks this to within ±5 mm per frame set). Boundary-annotation precision is a plausible contributor to the differences observed in the manually recorded visitor run. However, the exact cause and magnitude of those differences were not independently established.
-
-### 5.6 Visitor workflow (local only)
-
-The standalone application runs on your own computer, after you accept a calibration (either option in section 3):
-
-1. **Videos.** Upload four videos for Wall A (two viewpoints) or six for Wall B (three viewpoints), one per left/right camera slot. Supported:
-   MP4/M4V, MOV, Matroska/WebM or AVI (checked by content); 1–120 s and 1–480 fps; at most 1024 MB each (`F8_ROOM_MAX_FILE_MB` can change the
-   limit, up to 2048). Videos must have exactly the frame size and orientation of the accepted calibration; they are never resized or rotated.
-2. **Frames and boundaries.** Choose the frame sets and mark the wall boundaries on them.
-3. **Calculate.** *Calculate Wall Dimensions* measures Wall A; *Continue to Wall B — Room Length* and *Calculate Room Length* measure Wall B. The
-   final page shows the combined room dimensions only when both walls have an accepted result.
-
-Recording advice (from the author's experiment, not enforced): the same cameras and settings as in calibration (resolution, orientation, frame
-rate, zoom, focus, stabilisation), a fixed rig, a still room, a wall with visible corners and a floor with visible texture.
-
-**Resources.** Each measurement runs in a separate worker, stopped after 300 s of run time or 1,800 CPU-seconds, and it starts only if enough
-memory is free (at least 1,024 MB for two viewpoints, 2,450 MB for three). Keep about 4 GB free; the Wall A calculation used about 2.0 GB at its
-peak on the author's recordings. The memory budget can be capped with `F8_APP_MEMORY_CEILING_MB`. Extracted frames are kept in a marked
-temporary folder (roughly 60–100 MB per measurement) and removed by **New Measurement**, when the session ends or the application stops, or at
-the next start after a crash. Computing a calibration from your own checkerboard videos (**Calibrate My Cameras**) is disabled unless you
-start the application with an explicit memory limit, for example
-`python Modules/Module_7/room_measurement_question_3/run_f8_integrated_app.py --enable-full-calibration --max-tree-rss-mb=3000`
-(256–65536, in the `=` form); **Upload Saved Calibration** needs no such option.
-
-## 6. Experimental Data and Privacy
-
-| In Git (needed to run the website and the default checks) | Private, kept locally and excluded by `.gitignore` |
+| | |
 |---|---|
-| `object_measurement_question_1/calibration/`, `selections/`, `display/`, `outputs/`, `reference/` | `object_measurement_question_1/data/`: the 60 original checkerboard photographs and the 6 original notebook photographs |
-| `room_measurement_question_3/calibration/room_video/` | `room_measurement_question_3/data/`: the original 2160 × 3840 room recordings and the hand-made annotation files |
-| `room_measurement_question_3/outputs/room_measurement/`: accepted results, display images and the ten 720 × 1280 playback videos (about 10 MB) | `room_measurement_question_3/outputs/stage_*/` and similar intermediate evidence |
-| Source code, reproducibility scripts and regression tests required for the published experiments and application | Caches, virtual environments, operating-system metadata |
+| Left / right camera | iPhone Air / iPhone 17 Pro Max (1× rear cameras) |
+| Video | 2160 × 3840 px (portrait), approximately 30 fps |
+| Physically measured stereo baseline | 225 mm, held fixed during estimation |
+| Physically measured camera lens height | 64 cm (supplementary check only) |
+| Calibration checkerboard | 8 × 6 inner corners, 20 mm squares |
+| Calibration file | `room_measurement_question_3/calibration/room_video/room_video_recipe_a_calibration.json` |
 
-The original photographs and recordings are required only to reproduce the experiments from scratch (section 8). The website and the visitor
-workflow run without them; the visitor workflow uses the visitor's own videos and keeps photographs and calibrations in the session only.
+For each wall, the stereo setup stayed at one fixed location and was **rotated** to capture overlapping viewpoints. The original experiment
+used **two viewpoints for width and height** (four videos) and **three viewpoints for length** (six videos).
 
-## 7. Installation and Local Execution
+### 4.2 Method
 
-All commands run from the repository root. Python environment used for development and testing: **Python 3.13.7 on macOS (Apple silicon)**,
-in a virtual environment.
+1. **Stereo Camera Calibration.** Checkerboard videos give each camera's intrinsic matrix and lens distortion. The relative camera pose is
+   re-estimated from the room recordings; the measured baseline fixes the metric scale.
+2. **Room Video Acquisition.** Both cameras record each viewpoint. The recordings are not synchronized, so a static scene is assumed.
+3. **Frame Selection and Boundary Annotation.**
+   - *Width and height:* five frame sets selected by image sharpness (variance of the Laplacian). Approximate boundary seed lines are set
+     manually and refined automatically from image gradients with robust line fits.
+   - *Length:* three frame sets (frames 60, 150 and 240 of all six videos). The wall-corner edges at Viewpoints 1 and 3 are marked manually
+     with two points each, separately for every frame set.
+4. **Dimension Estimation.**
+   - SIFT features are matched with Lowe's ratio test and a mutual-consistency check (ratio 0.75 between the cameras; between viewpoints,
+     0.85 for width and height and 0.90 for length).
+   - The stereo pose is estimated from epipolar geometry (E = [T]ₓR) with robust refinement: one shared pose for width and height, and one
+     pose per viewpoint for length.
+   - Matches are triangulated, and a floor plane is fitted robustly to the lower image points.
+   - Each marked wall edge is back-projected to a plane in both cameras; the intersection with the floor plane gives the bottom corner, even
+     when it is partly hidden. For height, the ceiling boundary in the right camera gives the top corner.
+   - Viewpoints are registered with a rigid transformation found by RANSAC and refined by singular value decomposition: Viewpoint 1 onto
+     Viewpoint 2 (width and height), and Viewpoints 1 and 3 onto Viewpoint 2 (length).
+   - Width and length are distances between bottom corners; height is the mean of the two end heights.
+5. **Room Measurement Results.** Each dimension is the mean over its frame sets and is then compared with physical measurements. Physical
+   room dimensions are used only for validation, never for estimation.
+
+The saved manual inputs of the original experiment are in `room_measurement_question_3/room_measurement/config/`:
+
+| File | Content |
+|---|---|
+| `frame_manifest.json` | Width and height: the four recordings (with SHA-256 hashes) and the five selected frame sets |
+| `wall_boundary_annotations.json` | Width and height: boundary seed lines |
+| `wall_b_three_viewpoint_annotations.json` | Length: the hand-placed wall-corner and ceiling lines of frames 60, 150 and 240 (21 lines, in original 2160 × 3840 pixel coordinates). The length is computed from the corner lines |
+
+The estimation code is described in the [technical README](room_measurement_question_3/room_measurement/README.md).
+
+### 4.3 Results
+
+| Dimension | Estimated | Actual | Absolute error | Absolute percentage error | Sample standard deviation | Frame sets used |
+|---|---:|---:|---:|---:|---:|---:|
+| Width | 287.96 cm | 290.00 cm | 2.04 cm | 0.70% | 0.25 cm | 5 of 5 |
+| Length | 380.23 cm | 393.70 cm | 13.47 cm | 3.42% | 1.06 cm | 3 of 3 |
+| Height | 238.02 cm | 240.00 cm | 1.98 cm | 0.82% | 0.20 cm | 5 of 5 |
+
+The standard deviation describes consistency across frame sets, not accuracy. Two of the width/height frame sets share one left-camera
+frame, so those sets are not independent.
+
+### 4.4 Visitor workflow (local only)
+
+The public website shows the saved results. Measuring a room from new videos runs **only on your own computer**, because processing
+high-resolution stereo videos requires more memory than the public hosting environment provides. Start the application as described in
+section 5.
+
+1. **Calibration:** *Calibrate My Cameras* from two checkerboard videos, or *Upload Saved Calibration* (the JSON file downloaded after an
+   earlier calibration). Review and accept the calibration.
+2. **Room videos:** upload one left and one right video per viewpoint. Each measurement supports **two or three viewpoints**; the default is
+   two for width and height and three for length.
+3. **Frames and boundaries:** choose the frame sets and mark the wall boundaries.
+4. **Calculation:** calculate the width and height, then the length.
+5. **Results:** review the dimensions and download them.
+
+| Upload (default limits in the local application) | Formats | Limits |
+|---|---|---|
+| Calibration videos | MP4, M4V, MOV, MKV, WebM, AVI | 10–900 s and at most 40,000 frames each; left and right frame rates within 1 fps; 2,048 MB per file, 4,096 MB in total |
+| Room videos | MP4, M4V, MOV, MKV, WebM, AVI | 1–120 s and 1–480 fps each; 1,024 MB per video, with 4,096 MB of temporary storage shared by both measurements |
+
+Room videos must have the same resolution and orientation as the calibration; they are never resized or rotated. File types are checked by
+content, and H.265/HEVC decoding depends on the local OpenCV build. The application displays and enforces the limits in effect.
+
+## 5. Installation and Execution
+
+Developed and tested with **Python 3.13.7 on macOS (Apple silicon)**; other versions and operating systems have not been fully verified (the verification tests and application startup were also checked with Python 3.12). All
+commands run from the repository root.
 
 ```bash
 git clone https://github.com/jchowdhury94/CSC-8830-Computer-Vision-Projects-Jannati-Chowdhury.git
 cd CSC-8830-Computer-Vision-Projects-Jannati-Chowdhury
-python -m venv .venv                       # Windows PowerShell: py -m venv .venv
+python3.13 -m venv .venv                   # Windows PowerShell: py -3.13 -m venv .venv
 source .venv/bin/activate                  # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -r Modules/Module_7/room_measurement_question_3/visitor_workflow/requirements.txt
-python run_local.py                        # website http://127.0.0.1:8501, room-measurement application http://127.0.0.1:8640
+python run_local.py                        # macOS/Linux without activation: .venv/bin/python run_local.py
 ```
 
-`run_local.py` starts two separate Streamlit applications, both bound to `127.0.0.1`: the website (`home.py`) and the room-measurement
-application (`room_measurement_question_3/run_f8_integrated_app.py`). Then open the website, choose **Module 7 > Run Your Own Experiment >
-Room Measurement Using Stereo Videos** and press **Run Your Experiment (Local Only)**. Ctrl+C stops both. If a port is busy nothing is
-started and the port is named (`--website-port` and `--visitor-port` choose others). Local mode is enabled only by this launcher
-(`CSC8830_LOCAL_MODE=1`), so `python -m streamlit run home.py` alone behaves like the public website, with the card disabled.
-
-**Requirements files.**
-
-| File | For |
+| Application | Address |
 |---|---|
-| `requirements.txt` (repository root) | The whole website, including the other modules (Module 4 adds PyTorch and SAM 2). |
-| `Modules/Module_7/room_measurement_question_3/visitor_workflow/requirements.txt` | The standalone room-measurement application and the Module 7 tests: Streamlit 1.64.0, NumPy 2.5.3, OpenCV (headless) 5.0.0.93, pandas 3.0.5, Pillow 12.3.0, streamlit-image-coordinates 0.4.1 and their pinned support packages; classical computer vision only. |
+| Website | <http://127.0.0.1:8501> |
+| Room measurement application | <http://127.0.0.1:8640> |
 
-**Python versions.** The tests and the website were run with Python 3.13.7. `.python-version` lists 3.12 and the root `requirements.txt`
-mentions selecting 3.12 for Streamlit Community Cloud, but this repository has not been tested with those versions, so only 3.13.7 is
-verified. The Python version of the public deployment is a setting in Streamlit Community Cloud and is not recorded in the repository.
+Then choose **Module 7 > Run Your Own Experiment > Room Measurement Using Stereo Videos > Run Your Experiment (Local Only)**. The same
+instructions are given on the website's **Setup Instructions** page. Press Ctrl+C to stop both applications. Other ports can be chosen with
+`--website-port` and `--visitor-port`.
 
-**Troubleshooting.** *Run Your Experiment (Local Only) is disabled*: you are on the public website, or the application is not running; run
-`python run_local.py` and press **Check again**. *A video is rejected*: the message names the failed check (size, length, frame rate, or a size
-or orientation different from the calibration). *Not enough memory*: close other large programs so about 4 GB is free, then press **Try again**.
+- **Dependencies.** The file above is sufficient for the Module 7 pages and the local application. The root `requirements.txt` covers the
+  complete course website, including other modules.
+- **Memory.** At least 4 GB of available memory is recommended. `run_local.py` limits a camera calibration to 3,000 MB
+  (`--calibration-memory-mb` changes this). A room measurement starts only if enough memory is free.
+- **Temporary files.** Uploaded videos and extracted frames are stored temporarily and expire after prolonged inactivity.
 
-## 8. Reproducibility
+## 6. Reproducing the Saved Experiments
 
-The saved results are tracked in Git and the website displays them without recomputation. Reproducing an experiment from scratch needs the
-**private original photographs and recordings**, which are intentionally excluded from GitHub. Without them, only the checks that use tracked
-files can run. Commands:
+The website displays the saved results without recomputation. Running the applications and reproducing the original experiments are different
+things: the applications run from a fresh clone, but re-estimating from raw images or video needs the original photographs and recordings, which
+are large, private files that are **not included in the repository**.
 
-**Question 1** (from `Modules/Module_7/object_measurement_question_1/`). To reproduce Question 1 with your own photographs, first create the
-folders `data/calibration/left/`, `data/calibration/right/`, `data/object_measurement/left/` and `data/object_measurement/right/` under that
-directory and add the photographs there, named `air_N.jpeg` / `pro_N.jpeg` (calibration, N = 1–30) and `air_imageN.jpeg` / `pro_imageN.jpeg`
-(notebook, N = 1–3); they are not in Git:
+| Included in the repository | Not included |
+|---|---|
+| Question 1 calibration, corrected checkerboard corners, selected object corners, result tables, visualizations, reduced photographs | Original calibration and object photographs |
+| Question 3 room-video calibration file, frame selections, boundary annotations for both measurements, saved results, display images, reduced playback videos | Original room and checkerboard recordings |
+| Estimation code and reproduction scripts | The script of the original exploratory fit that produced the room-video calibration file |
+
+**Question 1** (from `Modules/Module_7/object_measurement_question_1/`):
 
 ```bash
-python verify_pipeline.py                 # checks the stored calibration (SHA-256), the saved corner selections and display images, and
-                                          # that each notebook pair reproduces the saved depths, edge lengths, width and height; uses tracked files
-python verify_pipeline.py --full          # additionally requires the 60 + 6 original photographs
-python run_calibration.py                 # re-derives Model B from the 30 corrected-corner pairs and compares it with the stored model (~1e-6)
-python run_measurement.py --out DIR       # re-measures the three pairs into DIR (refuses to write into a non-empty DIR without --overwrite)
+python verify_pipeline.py                 # checks the saved calibration, corners, results and display images (repository files only)
+python run_calibration.py                 # recomputes the calibration from the saved checkerboard corners and compares it
+python run_measurement.py --out DIR       # re-measures the three pairs into DIR (requires the original object photographs)
+python verify_pipeline.py --full          # also requires the original photographs
 python make_display_images.py             # rebuilds display/ from the original photographs
 ```
 
-**Question 3, Wall A** (needs the private wall recordings in `room_measurement_question_3/data/room_measurement/calibration_videos/`):
+To use the photographs, create the folders `data/calibration/{left,right}/` (`air_N.jpeg`, `pro_N.jpeg`, N = 1–30) and
+`data/object_measurement/{left,right}/` (`air_imageN.jpeg`, `pro_imageN.jpeg`, N = 1–3).
+
+**Question 3.** Place the recordings under `room_measurement_question_3/data/room_measurement/` with the file names given in the
+[technical README](room_measurement_question_3/room_measurement/README.md), then run from the repository root:
 
 ```bash
-python Modules/Module_7/room_measurement_question_3/run_room_measurement.py --out DIR            # full run including uncertainty
-python Modules/Module_7/room_measurement_question_3/run_room_measurement.py --out DIR --quick    # fewer uncertainty replicates
-```
+# Width and height (needs the four wall recordings)
+python Modules/Module_7/room_measurement_question_3/run_room_measurement.py --out DIR
 
-It writes `estimation_result.json` first and only then compares with the measured size (`validation.json`). Existing results are not
-overwritten without `--overwrite`.
-
-**Question 3, Wall B** (needs the private recordings and annotation file in `room_measurement_question_3/data/room_measurement/wall_b_three_viewpoints/`).
-Wall B is reproduced by the opt-in regression tests, which replay the saved annotations through the production code path and compare each
-frame set with the accepted values:
-
-```bash
+# Length (needs the six three-viewpoint recordings; uses the included annotations; about 2 minutes and 2.5 GB of memory)
 M7_REAL_VIDEO_TESTS=1 python -m pytest \
-  Modules/Module_7/room_measurement_question_3/visitor_workflow/tests/test_f8_35_real_three_view.py \
   Modules/Module_7/room_measurement_question_3/room_measurement/tests/test_three_view_real_data.py
 ```
 
-## 9. Testing
+**Room-video calibration.** The accepted calibration is provided as
+`room_measurement_question_3/calibration/room_video/room_video_recipe_a_calibration.json`, including its fit quality and provenance. It cannot be
+re-derived from this repository: the original fitting script is not available. `room_measurement/tools/export_recipe_a_calibration.py` records how
+the file was exported from the fit's saved output, which is also not included.
 
-The tests use pytest (several rely on its fixtures). From the repository root, with the visitor requirements installed plus `pytest`:
+## 7. Verification Tests
+
+A focused set of tests checks the scientific computations and the saved results. They use synthetic data with known answers or committed files;
+tests that need private data are skipped when it is absent. From the repository root:
 
 ```bash
 python -m pip install pytest
-python -m pytest tests                                                          # website and Module 7 page tests
-python -m pytest Modules/Module_7/room_measurement_question_3/visitor_workflow/tests
+python -m pytest tests/test_module7_*.py
 python -m pytest Modules/Module_7/room_measurement_question_3/room_measurement/tests
-python -m pytest Modules/Module_7/room_measurement_question_3/f8_chunk_poc/tests
 ```
 
-The suites cover Question 1 (calibration, NPZ input/output, the wizard, corner mapping and dragging, measurement logic, reset behaviour and the
-Streamlit page), Question 3 (the visitor workflow, workers, memory budget, temporary-file cleanup, estimation code on synthetic data), the main-website navigation and the launcher. Tests that need the private photographs or recordings are skipped when those
-files are absent. The expensive real-recording tests run only with `M7_REAL_VIDEO_TESTS=1`. A few integrity tests use `git status` to confirm that the
-validated algorithm sources are unchanged, so they require a Git checkout with a clean working tree.
+| Test file | What it verifies |
+|---|---|
+| `tests/test_module7_user_calibration.py` | Stereo calibration: parameter recovery on synthetic rigs, distortion model, left/right correspondence, checkerboard detection |
+| `tests/test_module7_calibration_io.py` | Calibration file round trip and validation; saved Question 1 results reproduce |
+| `tests/test_module7_stereo.py` | Triangulation, Z-depth and dimensions equal the saved results; image coordinate mapping; upload checks |
+| `tests/test_module7_visitor_annotations.py` | Boundary-line refinement, lens distortion and display-to-image coordinates |
+| `tests/test_module7_room_measurement.py` | Stereo pose, floor plane, corner geometry, rigid registration, width and height; physical dimensions never enter the estimation |
+| `tests/test_module7_application.py` | Website and room application load; saved results, annotations, images and videos are present and consistent |
+| `room_measurement/tests/test_two_view_reconstruction.py` | Two-viewpoint application path returns the original estimator's numbers; unusable reconstructions are rejected |
+| `room_measurement/tests/test_three_view_wall_b.py` | Three-viewpoint reconstruction recovers a known length |
+| `room_measurement/tests/test_three_view_height.py` | Heights at the two wall ends |
+| `room_measurement/tests/test_three_view_quality.py` | Quality rules and aggregation across frame sets |
+| `room_measurement/tests/test_three_view_real_data.py` | Opt-in: the accepted length from the original recordings |
 
-## 10. Deployment and Limitations
+(The `room_measurement/` paths are inside `Modules/Module_7/room_measurement_question_3/`.)
 
-- **Public website.** The main site (`home.py`, with `Pages/app_module7.py`) is deployed on Streamlit Community Cloud at
-  <https://jannati-chowdhury-computer-vision-projects.streamlit.app/> using the root `requirements.txt`. It runs entirely from files committed to
-  Git, keeps visitor photographs and calibrations in the session only, and needs none of the private data. It shows both experiments' results,
-  playback videos and visualizations, and the Setup Instructions.
-- **Question 3 visitor workflow.** It is intentionally local-only and is not part of the public deployment (section 3).
-- **Scientific limitations.** See sections 4.3 and 5.4: the experiments are approximate and educational, were validated on one setup, and the
-  reported uncertainty covers only the sources listed in section 5.3.
+## 8. Limitations
+
+- Both experiments are approximate and were validated on one pair of phones, one object and one room.
+- Calibration quality and manual corner or boundary selection affect accuracy.
+- Question 3 assumes a rectangular room with a uniform ceiling height, vertical walls and a planar floor. Hidden or out-of-view corners are
+  inferred from this geometry; height requires the upper wall boundaries to be visible to the right camera.
+- Room estimates are sensitive to the camera intrinsics, and a small epipolar error alone does not prove that a reconstruction is metrically
+  correct.
+- The cameras are not synchronized; the scene and the relative camera positions must remain still.
+- The visitor workflow has not been experimentally validated for every camera, recording configuration or room.
+
+## 9. References
+
+- Z. Zhang, "A flexible new technique for camera calibration," *IEEE TPAMI*, 22(11), 2000.
+- R. Hartley and A. Zisserman, *Multiple View Geometry in Computer Vision*, 2nd ed., Cambridge University Press, 2004.
+- D. G. Lowe, "Distinctive image features from scale-invariant keypoints," *IJCV*, 60(2), 2004.
+- M. A. Fischler and R. C. Bolles, "Random sample consensus," *Communications of the ACM*, 24(6), 1981.
+- K. S. Arun, T. S. Huang and S. D. Blostein, "Least-squares fitting of two 3-D point sets," *IEEE TPAMI*, 9(5), 1987.
+- [OpenCV camera calibration and 3D reconstruction documentation](https://docs.opencv.org/)
+- Libraries: [OpenCV](https://opencv.org/), [NumPy](https://numpy.org/), [pandas](https://pandas.pydata.org/),
+  [Pillow](https://python-pillow.org/), [Streamlit](https://streamlit.io/),
+  [streamlit-image-coordinates](https://github.com/blackary/streamlit-image-coordinates).

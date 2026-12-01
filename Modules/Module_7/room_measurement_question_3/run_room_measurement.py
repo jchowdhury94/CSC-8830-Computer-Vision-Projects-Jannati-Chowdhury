@@ -1,4 +1,4 @@
-"""Run the Method J room measurement (Module 7 Part 3, Phase 1).
+"""Run the Method J room measurement (Module 7, Question 3).
 
     python run_room_measurement.py [--out DIR] [--quick] [--skip-uncertainty] [--overwrite]
 

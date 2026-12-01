@@ -1,6 +1,6 @@
 """EXPENSIVE regression on the protected Wall B recordings (about 2 minutes, 2.5 GB).  Opt in with ``M7_REAL_VIDEO_TESTS=1``; skipped when the data are absent.
 
-The recordings, the annotation backup and the Recipe A calibration file are only READ.  The reference values are the offline experiment's results (regression references, never inputs):
+The recordings, the committed boundary annotations and the Recipe A calibration file are only READ.  The reference values are the offline experiment's results (regression references, never inputs):
 frame 60: 3791 mm, frame 150: 3812 mm, frame 240: 3804 mm.  The tape-measured length (3937 mm) is deliberately not used anywhere in this file.
 """
 import json
@@ -13,7 +13,7 @@ from room_measurement import three_view_wall_b as T
 
 MODULE = Path(__file__).resolve().parents[2]
 DATA = MODULE / "data" / "room_measurement" / "wall_b_three_viewpoints"
-ANN = DATA / "wall_b_three_viewpoint_annotations_backup_20261120.json"
+ANN = MODULE / "room_measurement" / "config" / "wall_b_three_viewpoint_annotations.json"
 CALIB = MODULE / "calibration" / "room_video" / "room_video_recipe_a_calibration.json"
 VIDEOS = {(v, s): DATA / (f"left_air_2_{v}.MOV" if s == "L" else f"right_pro_2_{v}.MOV") for v in (1, 2, 3) for s in "LR"}
 REFERENCE_MM = {60: 3791.0, 150: 3812.0, 240: 3804.0}

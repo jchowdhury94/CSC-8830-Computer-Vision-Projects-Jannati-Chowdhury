@@ -1,3 +1,4 @@
+"""Shared pytest setup for the room-estimator tests: import paths and the real-video marker."""
 import sys
 from pathlib import Path
 

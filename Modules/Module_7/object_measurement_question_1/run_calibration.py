@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from stereo_measure import calibrate_model_b, load_model_b
+from stereo_measure.calibration import standard_fields
 
 KEYS = ("K1", "D1", "K2", "D2", "R", "T", "E", "F")
 
@@ -30,9 +31,7 @@ def main():
     for k, v in compare(fresh, stored).items():
         print(f"  max |fresh - stored| {k:11s} {v:.3e}")
     if args.save:
-        np.savez(args.save, K_left=fresh["K1"], D_left=fresh["D1"], K_right=fresh["K2"], D_right=fresh["D2"], R=fresh["R"], T=fresh["T"],
-                 E=fresh["E"], F=fresh["F"], rms=fresh["stereo_rms"], baseline_mm=fresh["baseline_mm"], rms_left=fresh["rms_left"],
-                 rms_right=fresh["rms_right"], image_size=np.array(fresh["image_size"]), flags=fresh["flags"], pairs=np.array(fresh["pairs"]))
+        np.savez(args.save, **standard_fields(fresh, fresh["flags"]))
 
 
 if __name__ == "__main__":

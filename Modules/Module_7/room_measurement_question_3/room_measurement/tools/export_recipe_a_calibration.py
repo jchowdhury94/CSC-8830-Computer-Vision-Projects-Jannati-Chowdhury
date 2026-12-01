@@ -1,4 +1,4 @@
-"""One-off export of the 'Recipe A' calibration from the exploratory scratch pickle into the repository artifact.
+"""One-off export of the 'Recipe A' calibration from the original calibration pickle into the repository artifact.
 
     python export_recipe_a_calibration.py /path/to/recipes.pkl  [--out FILE]   (refuses to overwrite)
 

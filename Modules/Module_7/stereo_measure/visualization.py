@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from .config import CORNER_NAMES, EDGES, GT_HEIGHT_MM, GT_WIDTH_MM
+from .config import CORNER_NAMES, GT_HEIGHT_MM, GT_WIDTH_MM
 from .measurement import left_photo, right_photo
 
 COLORS = [(0, 200, 255), (0, 220, 0), (255, 120, 0), (255, 0, 200)]   # BGR for TL, TR, BR, BL

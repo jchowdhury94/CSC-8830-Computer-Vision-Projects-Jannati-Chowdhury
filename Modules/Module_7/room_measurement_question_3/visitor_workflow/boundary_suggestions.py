@@ -1,17 +1,17 @@
-"""F8.31F: OPTIONAL boundary suggestions for the six ``top_variant = 0`` wall boundaries (no Streamlit import; no reconstruction).
+"""OPTIONAL boundary suggestions for the six ``top_variant = 0`` wall boundaries (no Streamlit import; no reconstruction).
 
-The suggestions come from the EXISTING classical Stage F2 detector (``room_measurement.stage_f2_boundary_detection``: band-pass edge response, sheared-Kadane line search,
+The suggestions come from the EXISTING classical boundary detector (``room_measurement.stage_f2_boundary_detection``: band-pass edge response, sheared-Kadane line search,
 confuser and junction ranking).  Nothing new is detected here and no ML/DL is used.  This module only
 
-* runs F2 on the visitor's OWN set-0 frames of the four videos (each video keeps its own frame index),
+* runs boundary detector on the visitor's OWN set-0 frames of the four videos (each video keeps its own frame index),
 * converts the best candidate of each boundary into the two points the visitor workflow stores (original full-resolution, lens-DISTORTED pixels), and
-* reports honestly what F2 said (DETECTED / UNCERTAIN / NOT_DETECTED and its reasons).
+* reports honestly what boundary detector said (DETECTED / UNCERTAIN / NOT_DETECTED and its reasons).
 
 A suggestion is a PROPOSAL.  It is never accepted here: the page shows it on the frame and the visitor presses *Looks Correct* or corrects it with two clicks.  A rank-1 candidate
-is not "verified": on the one room F2 was developed on it was the right line in only 4 of 12 cases (outputs/stage_f2_boundary_detection/summary.json), and the AL/AR corners
-are capped at UNCERTAIN because the Air camera sees no ceiling.  Whatever F2 returns, the status is carried unchanged so the page can say so.
+is not "verified": on the one room boundary detector was developed on it was the right line in only 4 of 12 cases (outputs/stage_f2_boundary_detection/summary.json), and the AL/AR corners
+are capped at UNCERTAIN because the Air camera sees no ceiling.  Whatever boundary detector returns, the status is carried unchanged so the page can say so.
 
-Nothing here reads an original-room coordinate or annotation.  A failure of F2 (an exception, an empty result, points outside the frame) yields NO suggestion for the affected
+Nothing here reads an original-room coordinate or annotation.  A failure of boundary detector (an exception, an empty result, points outside the frame) yields NO suggestion for the affected
 boundaries and the manual two-click method stays available.
 """
 from __future__ import annotations
@@ -36,13 +36,13 @@ def _distort(points_und, K, D):
 def suggest(frames: dict, cal) -> dict:
     """``frames``: ``{AL, PL, AR, PR: grayscale full-resolution lens-distorted frame}`` (set 0 of each video).  Returns ``{line: suggestion}`` for the six required boundaries.
 
-    ``suggestion['available']`` is True only when F2 produced a candidate whose two end points lie inside the frame.  ``status`` is F2's own word.  Never raises."""
+    ``suggestion['available']`` is True only when boundary detector produced a candidate whose two end points lie inside the frame.  ``status`` is boundary detector's own word.  Never raises."""
     missing = [v for v in VIEW_KEYS if v not in frames]
     if missing:
         return {n: _none(n, "NOT_DETECTED", [f"no frame for {', '.join(missing)}"]) for n in REQUIRED}
     try:
         det = F2.detect_set({k: frames[k] for k in VIEW_KEYS}, cal, set_index=0)
-    except Exception as e:                                                # F2 is optional: a failure must never stop the manual path
+    except Exception as e:                                                # Boundary detector is optional: a failure must never stop the manual path
         return {n: _none(n, "NOT_DETECTED", [f"automatic suggestion failed ({type(e).__name__})"]) for n in REQUIRED}
     out = {}
     for name in REQUIRED:
@@ -70,7 +70,7 @@ def fingerprints(wf) -> tuple:
 
 
 def suggest_for_workflow(wf) -> dict:
-    """Run F2 on the workflow's extracted set-0 frames.  ``{'key': fingerprints, 'by_line': {...}}``; the caller stores it and compares ``key`` with ``fingerprints(wf)``."""
+    """Run boundary detector on the workflow's extracted set-0 frames.  ``{'key': fingerprints, 'by_line': {...}}``; the caller stores it and compares ``key`` with ``fingerprints(wf)``."""
     key = fingerprints(wf)
     if len(key) != 4:
         return dict(key=key, by_line={n: _none(n, "NOT_DETECTED", ["the frames are not available yet"]) for n in REQUIRED})

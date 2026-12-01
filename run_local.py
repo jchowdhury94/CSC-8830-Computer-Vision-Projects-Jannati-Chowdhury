@@ -1,12 +1,13 @@
 """Start the whole local experience with one command:
 
-    python run_local.py [--website-port 8501] [--visitor-port 8640]
+    python run_local.py [--website-port 8501] [--visitor-port 8640] [--calibration-memory-mb 3000]
 
 It starts two separate Streamlit applications, both bound to 127.0.0.1 only:
 
   * the main website (home.py)                                    -> http://127.0.0.1:8501
   * the visitor measurement application                           -> http://127.0.0.1:8640
-    (Modules/Module_7/room_measurement_question_3/run_f8_integrated_app.py, started unchanged with its port argument)
+    (Modules/Module_7/room_measurement_question_3/run_f8_integrated_app.py, started with its port, with full camera calibration enabled
+    and the memory limit that the calibration requires)
 
 Local mode is switched on only here, through CSC8830_LOCAL_MODE=1 in the website process's own environment (see local_mode.py); this
 is what enables the "Run Your Experiment (Local Only)" card, which opens the visitor application in the SAME tab; the visitor application's Back and Home links return to the website the same way.  Ctrl+C (or SIGTERM) stops both
@@ -30,13 +31,19 @@ VISITOR_LAUNCHER = ROOT / "Modules" / "Module_7" / "room_measurement_question_3"
 STARTUP_TIMEOUT_S = 120.0
 REQUIRED_MODULES = ("cv2", "streamlit")   # both applications run on the interpreter that runs this launcher
 WINDOWS = os.name == "nt"
+CALIBRATION_MEMORY_MB = 3000                 # memory limit of a full camera calibration (the visitor launcher requires an explicit one)
+CALIBRATION_MEMORY_RANGE_MB = (256, 65536)   # the range the visitor launcher accepts
 
 
 def parse_args(argv):
     p = argparse.ArgumentParser(prog="run_local.py", description="Start the website and the visitor application locally (127.0.0.1 only).")
     p.add_argument("--website-port", type=int, default=local_mode.DEFAULT_WEBSITE_PORT)
     p.add_argument("--visitor-port", type=int, default=local_mode.DEFAULT_VISITOR_PORT)
+    p.add_argument("--calibration-memory-mb", type=int, default=CALIBRATION_MEMORY_MB, help="memory limit of a full camera calibration")
     args = p.parse_args(argv)
+    lo, hi = CALIBRATION_MEMORY_RANGE_MB
+    if not lo <= args.calibration_memory_mb <= hi:
+        p.error(f"--calibration-memory-mb must be between {lo} and {hi}")
     for name in ("website_port", "visitor_port"):
         if not 1024 <= getattr(args, name) <= 65535:
             p.error(f"--{name.replace('_', '-')} must be between 1024 and 65535")
@@ -74,8 +81,8 @@ def website_command(port):
             "--server.headless", "true", "--browser.gatherUsageStats", "false"]
 
 
-def visitor_command(port):
-    return [sys.executable, str(VISITOR_LAUNCHER), str(port)]
+def visitor_command(port, calibration_memory_mb=CALIBRATION_MEMORY_MB):
+    return [sys.executable, str(VISITOR_LAUNCHER), str(port), "--enable-full-calibration", f"--max-tree-rss-mb={calibration_memory_mb}"]
 
 
 def child_env(website_port, visitor_port):
@@ -147,7 +154,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         print("Starting the visitor application ...", flush=True)
-        visitor = start(visitor_command(args.visitor_port), env)
+        visitor = start(visitor_command(args.visitor_port, args.calibration_memory_mb), env)
         problem = wait_until_up("visitor application", args.visitor_port, visitor)
         if problem is None:
             print("Starting the website ...", flush=True)

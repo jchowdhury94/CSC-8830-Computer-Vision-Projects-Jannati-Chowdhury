@@ -205,14 +205,14 @@ class PageStateTests(unittest.TestCase):
         return at
 
     def _app_with_visitor_model(self):
-        """Stand-in for a finished visitor calibration (Phase 6 will set this key); exercises the preserved measurement flow."""
+        """Stand-in for a finished visitor calibration (a finished calibration sets this key); exercises the preserved measurement flow."""
         at = self._app()
         model = load_model_b()
         model.update(source="loaded_file", metrics=dict(epipolar_px=None, rectification_vertical_px=None), distortion_left="radial2",
                      distortion_right="radial2", image_size_left=model["image_size"], image_size_right=model["image_size"],
                      pattern=PATTERN, square_mm=SQUARE_MM, warnings=[], per_pair=[], distortion_cv={}, camera={})
         at.session_state["m7_visitor_model"] = model
-        at.session_state["m7_measurement_enabled"] = True       # the Phase 5 gate is off by default
+        at.session_state["m7_measurement_enabled"] = True       # the measurement gate is off by default
         return at
 
     def test_home_has_only_the_two_question_buttons(self):
@@ -227,49 +227,22 @@ class PageStateTests(unittest.TestCase):
         at.run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("file_uploader")), 0)
-        self.assertEqual(len(at.get("expander")), 1)                             # Setup Instructions: inline, not a separate page
-        self.assertTrue(any("runs on your own computer" in m.value.lower() for m in at.markdown))
+        self.assertEqual(len(at.get("expander")), 0)                             # Setup Instructions has its own page
+        self.assertEqual([b.key for b in at.button if (b.key or "").startswith(("m7_setup_card", "m7_open_room_"))],
+                         ["m7_setup_card", "m7_open_room_run"])
+        self.assertTrue(any("require local execution" in m.value for m in at.markdown))
         self.assertEqual(len(at.get("file_uploader")), 0)
 
     def test_part1_without_uploads_shows_reference_experiment_button_and_no_exception(self):
         at = self._app().run()
         self.assertFalse(at.exception)
-        # with an icon, AppTest reports the expander as a Status-type block rather than in at.expander
-        blocks = [b for b in at.main if getattr(b, "type", "") in ("expander", "status")]
-        self.assertEqual(len(blocks), 1)                 # the reference lives in the saved-experiment view
-        self.assertIn("Calibrate Your Stereo Cameras", blocks[0].label)
-        self.assertFalse(blocks[0].proto.expanded)       # collapsed by default
+        self.assertEqual([e.label for e in at.expander], [])         # nothing is behind an expander before a method is chosen
+        self.assertEqual([b.label for b in at.button if (b.key or "").startswith("m7_cal_mode_")],
+                         ["Load Saved Calibration", "Calibrate New Camera Setup"])
         self.assertNotIn("View My Experiment & Results", [b.label for b in at.button])   # results are reached from My Experiments & Results
-        self.assertTrue(any("First calibrate your stereo cameras" in i.value for i in at.info))
+        self.assertEqual(len(at.info), 0)
         self.assertFalse([u for u in at.get("file_uploader") if "Camera Image" in u.label])   # visitor measurement disabled
-        self.assertNotIn("Calculate Dimensions", [b.label for b in at.button])
-
-    def test_reference_is_inside_collapsed_experiment_section(self):
-        at = self._app()
-        at.session_state["module7_part"] = "experiment"
-        at.run()
-        self.assertFalse(at.exception)
-        blocks = [b for b in at.main if getattr(b, "type", "") in ("expander", "status")]
-        ref = [b for b in blocks if "Click to View My Camera Calibration Parameters" in b.label]
-        self.assertEqual(len(ref), 1)
-        self.assertNotIn("Stereo Calibration Parameters", ref[0].label)
-        self.assertFalse(ref[0].proto.expanded)
-        text = " ".join(m.value for m in at.markdown)
-        self.assertIn("iPhone Air", text)
-        self.assertIn("iPhone 17 Pro Max", text)
-
-    def test_experiment_without_uploads_shows_all_pairs_from_saved_files(self):
-        at = self._app()
-        at.session_state["module7_part"] = "experiment"
-        at.run()
-        self.assertFalse(at.exception)
-        saved = pd.read_csv(MODULE / "object_measurement_question_1" / "outputs" / "pair_summary.csv").set_index("pair")
-        for pair in NOTEBOOK_PAIR_IDS:
-            at.radio(key="m7_exp_pair").set_value(pair).run()
-            self.assertFalse(at.exception)
-            metrics = {m.label: m.value for m in at.metric}
-            self.assertEqual(metrics["Width"], f"{saved.loc[pair, 'width_mm']:.2f} mm")
-            self.assertEqual(metrics["Mean Z-depth"], f"{saved.loc[pair, 'mean_Z_depth_mm']:.2f} mm")
+        self.assertNotIn("Reconstruct 3D Points and Estimate Depth", [b.label for b in at.button])
 
     def test_visitor_page_has_no_experiment_toggle_and_no_close_button(self):
         at = self._app().run()
@@ -287,7 +260,7 @@ class PageStateTests(unittest.TestCase):
         at.run()
         self.assertFalse(at.exception)
         self.assertTrue(any("rejected" in e.value for e in at.error))
-        self.assertNotIn("Calculate Dimensions", [b.label for b in at.button])
+        self.assertNotIn("Reconstruct 3D Points and Estimate Depth", [b.label for b in at.button])
 
     def test_undo_and_reset_buttons(self):
         left = ("l.jpg", jpeg_bytes((W, H), seed=1))
@@ -297,7 +270,6 @@ class PageStateTests(unittest.TestCase):
         at.session_state["m7_file_left"], at.session_state["m7_file_right"] = left, right
         at.session_state["m7_pair_id"] = pair_id
         at.session_state["m7_ack"] = pair_id
-        at.session_state["m7_dialog_opened"] = pair_id
         pts = [(100.5, 200.5), (900.25, 210.0), (880.0, 700.0), (120.0, 690.0)]
         at.session_state["m7_points"] = {"left": list(pts), "right": list(pts[:2])}
         at.run()
@@ -307,23 +279,22 @@ class PageStateTests(unittest.TestCase):
             [b for b in at.button if b.label == label][0].click().run()
             self.assertFalse(at.exception)
 
-        click("Undo last point")                                  # left stage: undo acts on the left image, right corners are kept
+        click("Undo Last Point")                                  # left stage: undo acts on the left image, right corners are kept
         self.assertEqual(at.session_state["m7_points"]["left"], pts[:3])      # floats preserved, order intact
         self.assertEqual(len(at.session_state["m7_points"]["right"]), 2)
-        click("Reset left")
+        click("Reset Left")
         self.assertEqual(at.session_state["m7_points"]["left"], [])
         at.session_state["m7_points"] = {"left": list(pts), "right": list(pts)}
         at.run()
         self.assertIn("Confirm Left Image Selections", [b.label for b in at.button])
         click("Confirm Left Image Selections")
-        at.session_state["m7_ack_right"] = pair_id
         at.run()
         click("Confirm Right Image Selections")
-        self.assertIn("Calculate Dimensions", [b.label for b in at.button])
-        click("Undo last point")                                   # changing a point withdraws the confirmation
+        self.assertIn("Reconstruct 3D Points and Estimate Depth", [b.label for b in at.button])
+        click("Undo Last Point")                                   # changing a point withdraws the confirmation
         self.assertFalse(at.session_state["m7_right_confirmed"])
-        self.assertNotIn("Calculate Dimensions", [b.label for b in at.button])
-        click("Reset both")
+        self.assertNotIn("Reconstruct 3D Points and Estimate Depth", [b.label for b in at.button])
+        click("Reset Both")
         self.assertEqual(at.session_state["m7_points"], {"left": [], "right": []})
 
     def test_calculate_with_saved_corners_reproduces_saved_results(self):
@@ -333,20 +304,19 @@ class PageStateTests(unittest.TestCase):
         sel_json = json.loads((MODULE / "object_measurement_question_1" / "selections" / "pair_1_corners.json").read_text())
         at = self._app_with_visitor_model()
         at.session_state["m7_file_left"], at.session_state["m7_file_right"] = left, right
-        at.session_state["m7_pair_id"] = at.session_state["m7_ack"] = at.session_state["m7_dialog_opened"] = pair_id
+        at.session_state["m7_pair_id"] = at.session_state["m7_ack"] = pair_id
         at.session_state["m7_points"] = {"left": [tuple(p) for p in sel_json["left_px"]], "right": [tuple(p) for p in sel_json["right_px"]]}
         at.run()
         [b for b in at.button if b.label == "Confirm Left Image Selections"][0].click().run()
-        at.session_state["m7_ack_right"] = pair_id
         at.run()
         [b for b in at.button if b.label == "Confirm Right Image Selections"][0].click().run()
-        [b for b in at.button if b.label == "Calculate Dimensions"][0].click().run()
+        [b for b in at.button if b.label == "Reconstruct 3D Points and Estimate Depth"][0].click().run()
         self.assertFalse(at.exception)
         saved = pd.read_csv(MODULE / "object_measurement_question_1" / "outputs" / "pair_summary.csv").set_index("pair")
         metrics = {m.label: m.value for m in at.metric}
-        self.assertEqual(metrics["Mean Z-depth"], f"{saved.loc[1, 'mean_Z_depth_mm']:.1f} mm")
-        self.assertEqual(metrics["Estimated width"], f"{saved.loc[1, 'width_mm']:.1f} mm")
-        self.assertEqual(metrics["Estimated height"], f"{saved.loc[1, 'height_mm']:.1f} mm")
+        self.assertEqual(metrics["Mean Z-depth (mm)"], f"{saved.loc[1, 'mean_Z_depth_mm']:.1f}")
+        self.assertEqual(metrics["Estimated Width (mm)"], f"{saved.loc[1, 'width_mm']:.2f}")
+        self.assertEqual(metrics["Estimated Height (mm)"], f"{saved.loc[1, 'height_mm']:.2f}")
 
 
 if __name__ == "__main__":

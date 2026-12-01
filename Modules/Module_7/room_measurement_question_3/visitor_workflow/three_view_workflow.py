@@ -61,6 +61,7 @@ LINE_INFO = {
 }
 LINE_NAMES = tuple(LINE_INFO)                                    # the seven lines, in the order the visitor marks them
 REQUIRED_LINES = tuple(n for n, i in LINE_INFO.items() if i[3])
+HEIGHT_LINES = ("V1_right_horizontal", "V3_right_horizontal")     # required only when this wall also gives the room height (the middle viewpoint's line is never required)
 
 
 def slot_of(line: str) -> str:
@@ -85,6 +86,7 @@ class LineState:
     unavailable: bool = False
     revision: int = 0
     fingerprint: str | None = None                   # of the extracted frame the points were marked on
+    accepted: bool = False                           # the visitor pressed Accept Points; any change to the points clears it
 
 
 class ThreeViewWorkflow:
@@ -99,7 +101,10 @@ class ThreeViewWorkflow:
     workspace_drop = RF.RoomFrameWorkflow.workspace_drop
     _prune_job_dirs = RF.RoomFrameWorkflow._prune_job_dirs
 
-    def __init__(self, owner: str, contract: dict, cal, sources: dict, limits: JobLimits | None = None, *, n_sets: int = DEFAULT_SETS, worker_cmd=None, workspace_root=None):
+    def __init__(self, owner: str, contract: dict, cal, sources: dict, limits: JobLimits | None = None, *, n_sets: int = DEFAULT_SETS, worker_cmd=None, workspace_root=None,
+                 require_height: bool = False):
+        self.require_height = bool(require_height)    # room width AND height: the right-camera ceiling lines at both ends are required as well
+        self.required_lines = REQUIRED_LINES + (HEIGHT_LINES if self.require_height else ())
         self.limits = limits if limits is not None else JobLimits(video=RV.room_video_limits())
         self.job_limits = FW.FrameJobLimits.from_job_limits(self.limits)
         self.worker_cmd = worker_cmd
@@ -295,29 +300,44 @@ class ThreeViewWorkflow:
             raise ThreeViewError("This line already has two points. Undo the last point or reset the line first.")
         if len(st.points) == 1 and float(np.hypot(x - st.points[0][0], y - st.points[0][1])) < MIN_LINE_LENGTH_PX:
             raise ThreeViewError(f"The second point is too close to the first (at least {MIN_LINE_LENGTH_PX:g} px apart). Click farther along the line.")
-        st.points.append([float(x), float(y)]); st.revision += 1; st.fingerprint = rec["fingerprint"]
+        st.points.append([float(x), float(y)]); st.revision += 1; st.fingerprint = rec["fingerprint"]; st.accepted = False
         return "first" if len(st.points) == 1 else "second"
+
+    def move_point(self, i: int, line: str, k: int, x: float, y: float):
+        """Precision adjustment: move the already placed point ``k`` (original full-resolution distorted pixels), with the same checks as ``click``; the other point is kept."""
+        self._frame_of(i, line); st = self.state(i, line); W, H = self._frame_size()
+        if isinstance(k, bool) or not isinstance(k, (int, np.integer)) or not 0 <= k < len(st.points):
+            raise ThreeViewError("That point has not been placed yet.")
+        if not (isinstance(x, (int, float)) and isinstance(y, (int, float)) and np.isfinite([x, y]).all()) or not (0 <= x <= W and 0 <= y <= H):
+            raise ThreeViewError("That point is outside the frame.")
+        if st.unavailable:
+            raise ThreeViewError("This boundary is marked as unavailable. Mark it as available again to draw it.")
+        if len(st.points) == 2:
+            o = st.points[1 - k]
+            if float(np.hypot(x - o[0], y - o[1])) < MIN_LINE_LENGTH_PX:
+                raise ThreeViewError(f"The two points are too close (at least {MIN_LINE_LENGTH_PX:g} px apart). Move the point farther along the line.")
+        st.points[k] = [float(x), float(y)]; st.revision += 1; st.accepted = False          # the fingerprint is unchanged: the line stays tied to the frame it was marked on
 
     def undo(self, i: int, line: str):
         st = self.state(i, line)
         if st.points:
-            st.points.pop(); st.revision += 1
+            st.points.pop(); st.revision += 1; st.accepted = False
 
     def reset(self, i: int, line: str):
-        st = self.state(i, line); st.points = []; st.unavailable = False; st.revision += 1
+        st = self.state(i, line); st.points = []; st.unavailable = False; st.accepted = False; st.revision += 1
 
     def set_unavailable(self, i: int, line: str, flag: bool = True):
         """Mark a boundary as not visible in this frame (clears its points).  An unavailable VERTICAL corner makes the whole frame set unusable."""
-        st = self.state(i, line); st.points = []; st.unavailable = bool(flag); st.revision += 1
+        st = self.state(i, line); st.points = []; st.unavailable = bool(flag); st.accepted = False; st.revision += 1
 
     def copy_points(self, src_set: int, dst_set: int, line: str):
-        """Use another frame set's line as the starting line (the visitor must check it: the cameras may have moved)."""
+        """Use another frame set's line as the starting line.  The copy is NOT accepted: the visitor checks it on this frame and accepts it."""
         self._check_set(src_set); self._check_set(dst_set)
         src = self.state(src_set, line)
         if len(src.points) != 2:
             raise ThreeViewError("The other frame set has no marked line to copy.")
         rec = self._frame_of(dst_set, line); dst = self.state(dst_set, line)
-        dst.points = [list(p) for p in src.points]; dst.unavailable = False; dst.revision += 1; dst.fingerprint = rec["fingerprint"]
+        dst.points = [list(p) for p in src.points]; dst.unavailable = False; dst.accepted = False; dst.revision += 1; dst.fingerprint = rec["fingerprint"]
 
     def line_status(self, i: int, line: str) -> str:
         st = self.ann.get((i, line))
@@ -325,21 +345,54 @@ class ThreeViewWorkflow:
         if st.unavailable: return "unavailable"
         if len(st.points) == 2:
             rec = self.full.get((i, slot_of(line)))
-            return "marked" if rec is not None and st.fingerprint == rec["fingerprint"] else "stale"
+            if rec is None or st.fingerprint != rec["fingerprint"]:
+                return "stale"
+            return "marked" if st.accepted else "pending"
         return "partial" if st.points else "empty"
 
+    def point_problem(self, i: int, line: str) -> str | None:
+        """None when the line's two points can be accepted; otherwise what has to be corrected (the same rules ``click`` and ``move_point`` enforce, and the exact frame)."""
+        st = self.state(i, line)
+        if st.unavailable:
+            return "This boundary is marked as not visible."
+        if len(st.points) != 2:
+            return "Select two points."
+        if self.line_status(i, line) == "stale":
+            return "The frame changed. Reset the points and select them again."
+        W, H = self._frame_size()
+        if any(not (0 <= x <= W and 0 <= y <= H) for x, y in st.points):
+            return "A point lies outside the frame."
+        if float(np.hypot(st.points[0][0] - st.points[1][0], st.points[0][1] - st.points[1][1])) < MIN_LINE_LENGTH_PX:
+            return "The two points are too close together. Move one point farther along the boundary."
+        return None
+
+    def accept(self, i: int, line: str):
+        """The visitor accepts the two points of this line on this frame.  Only an accepted line is used by the readiness check and the measurement."""
+        why = self.point_problem(i, line)
+        if why:
+            raise ThreeViewError(why)
+        self.state(i, line).accepted = True
+
+    @property
+    def task_lines(self) -> tuple:
+        """The lines this measurement actually uses, in marking order.  The other lines of the schema are not requested (a stored one is kept)."""
+        return tuple(n for n in LINE_NAMES if n in self.required_lines)
+
+    def is_required(self, line: str) -> bool:
+        return line in self.required_lines
+
     def set_usable(self, i: int) -> bool:
-        return all(self.line_status(i, n) == "marked" for n in REQUIRED_LINES)
+        return all(self.line_status(i, n) == "marked" for n in self.required_lines)
 
     def usable_sets(self) -> list:
         return [i for i in range(self.n_sets) if self.set_usable(i)]
 
     def set_problems(self, i: int) -> list:
         out = []
-        for n in REQUIRED_LINES:
+        for n in self.required_lines:
             s = self.line_status(i, n)
             if s != "marked":
-                out.append(f"{label(n)}: " + {"empty": "not marked", "partial": "only one point", "unavailable": "marked as unavailable", "stale": "its frame changed; mark it again"}[s])
+                out.append(f"{label(n)}: " + {"empty": "not marked", "partial": "only one point", "pending": "not accepted yet", "unavailable": "marked as not visible", "stale": "its frame changed; mark it again"}[s])
         return out
 
     def frame_gray(self, i: int, slot: str):
@@ -353,9 +406,9 @@ class ThreeViewWorkflow:
             missing.append("Confirm the frame selection.")
         usable = self.usable_sets()
         if self.confirmed and len(usable) < min_usable_sets:
-            missing.append(f"Mark the four vertical wall corners in at least {min_usable_sets} frame sets ({len(usable)} complete).")
+            missing.append(f"Mark the four vertical wall corners{' and the two end ceiling lines' if self.require_height else ''} in at least {min_usable_sets} frame sets ({len(usable)} complete).")
         for i in range(self.n_sets):
-            if i not in usable and self.confirmed and any(self.line_status(i, n) != "empty" for n in LINE_NAMES):
+            if i not in usable and self.confirmed and any(self.line_status(i, n) != "empty" for n in self.task_lines):
                 problems.append(f"Frame set {i + 1} cannot be used yet: " + "; ".join(self.set_problems(i)))
         for m in self.duplicate_frames():
             problems.append(m)

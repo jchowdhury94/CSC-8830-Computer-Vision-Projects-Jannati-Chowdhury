@@ -1,4 +1,4 @@
-"""Stereo-assisted room (wall) measurement from two overlapping stereo video views -- Module 7 Part 3, Phase 1.
+"""Stereo-assisted room (wall) measurement from two overlapping stereo video views -- Module 7, Question 3.
 
 Method J: one shared stereo rig pose estimated jointly from all frame sets (robust epipolar + rigid four-view track
 reprojection), then floor reconstruction, boundary-line corner inference, two-view registration and width/height.

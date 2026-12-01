@@ -1,4 +1,4 @@
-# F8 PoC: never commit measurements, uploads, test artifacts or credentials
+# Never commit measurements, uploads, test artifacts or credentials
 outputs/
 .streamlit/secrets.toml
 secrets.toml

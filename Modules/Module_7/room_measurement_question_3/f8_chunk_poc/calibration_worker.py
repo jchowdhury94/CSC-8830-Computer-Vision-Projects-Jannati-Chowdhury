@@ -1,11 +1,11 @@
-"""Stage F8.5: the calibration WORKER process (run as ``python -I calibration_worker.py <spec.json>``; never imported by the app).
+"""The calibration WORKER process (run as ``python -I calibration_worker.py <spec.json>``; never imported by the app).
 
-It reads two verified video PATHS, takes shared file locks on them (so nothing can delete them while it reads), and runs the EXISTING F7 functions
+It reads two verified video PATHS, takes shared file locks on them (so nothing can delete them while it reads), and runs the EXISTING calibration solver functions
 unchanged, sequentially:  extract_detections(left) -> extract_detections(right) -> calibrate_from_detections -> assess (-> contract_from_model).
-No video is copied into memory; F7 decodes sequentially and keeps only corner coordinates and a motion value per frame.
+No video is copied into memory; calibration solver decodes sequentially and keeps only corner coordinates and a motion value per frame.
 It writes ``progress.json`` while running and ``result.json`` at the end (both small, atomic). It exits on its own if its parent disappears.
 
-Two modes (``spec["mode"]``):  "calibrate" (default; the full F7 pipeline)  and  "benchmark" (F8.7: ONLY ``extract_detections`` with its existing
+Two modes (``spec["mode"]``):  "calibrate" (default; the full calibration solver pipeline)  and  "benchmark" (ONLY ``extract_detections`` with its existing
 ``max_frames`` argument on the first N frames of each video, then stop; nothing is solved or assessed). Both modes treat the videos as strictly
 READ-ONLY: they are opened for reading only, must live under ``spec["allowed_root"]`` (the upload store), and are re-hashed (SHA-256) against the
 digest verified at upload time before they are used; the benchmark re-hashes them again at the end to prove they were not modified.
@@ -82,7 +82,7 @@ class _Done(Exception):
 
 
 def run_benchmark(K, spec, left_path, right_path, pattern, progress, stages, expected, t_start):
-    """The F8.7 Cloud benchmark. Calls the UNMODIFIED ``K.extract_detections(path, pattern, K.STRIDE, cb, max_frames=N)`` on the first N frames of each video
+    """The Cloud benchmark. Calls the UNMODIFIED ``K.extract_detections(path, pattern, K.STRIDE, cb, max_frames=N)`` on the first N frames of each video
     (sequentially, left then right) and reports counts and timings. No calibration is solved. The caller has already hard-capped N."""
     n = int(spec["max_frames"]); counts = spec.get("frame_counts") or {}
     out = dict(max_frames_per_video=n, stride=K.STRIDE, pattern=list(pattern), videos={})
@@ -91,7 +91,7 @@ def run_benchmark(K, spec, left_path, right_path, pattern, progress, stages, exp
         total = int(counts.get(side) or 0)
         target = min(n, total) if total else n
 
-        def cb(f, side=side, lo=lo, hi=hi, total=total, target=target, acc=acc):                  # F7 reports i / (frames in the whole video)
+        def cb(f, side=side, lo=lo, hi=hi, total=total, target=target, acc=acc):                  # Calibration solver reports i / (frames in the whole video)
             done = min(f * total if total else f * target, target)
             progress("detect_" + side, lo + (hi - lo) * done / max(target, 1), frames=int(acc + done))
         t0, c0 = time.perf_counter(), cpu_seconds(); progress("detect_" + side, lo, True)
@@ -161,7 +161,7 @@ def main(spec_path):
         progress("import", 0.0, True)
         import cv2
         sys.path.insert(0, spec["f7_dir"])                             # trusted, configured by the supervisor
-        import f7_calibration as K                                     # the EXISTING F7 module, unchanged
+        import f7_calibration as K                                     # the EXISTING calibration solver module, unchanged
 
         def info(mod):
             f = getattr(mod, "__file__", None)
@@ -219,7 +219,7 @@ def main(spec_path):
                                         for d in dets[s]["detections"][:MAX_DUMP]],
                             motion=[round(float(v), 4) for v in dets[s]["motion"]]) for s in ("left", "right")}
         obs_doc, obs_status = None, dict(available=False, reason="no accepted calibration")
-        if model is not None and res.get("ok") and assessment["level"] != K.FAILED and res.get("observations"):   # F8.29: only an ACCEPTABLE calibration keeps its observations
+        if model is not None and res.get("ok") and assessment["level"] != K.FAILED and res.get("observations"):   # Only an ACCEPTABLE calibration keeps its observations
             try:
                 import calibration_observations as CO
                 o = res["observations"]

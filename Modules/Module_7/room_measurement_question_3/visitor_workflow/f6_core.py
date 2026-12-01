@@ -1,20 +1,20 @@
-"""Stage F6 (Module 7 Part 3, Phase 2B): simplified CLASSICAL visitor workflow -- presentation-independent core (NO Streamlit import).
+"""Simplified CLASSICAL visitor workflow -- presentation-independent core (NO Streamlit import).
 
 Orchestrates the EXISTING, unchanged stages; it defines no new geometry, no new line fitting and no new confirmation format:
 
-  Stage A  visitor_calibration           (through VisitorMeasurementJob.validate_calibration)   -- IMPORTS a previously computed calibration.
-  Stage B  visitor_video_validation      (through VisitorMeasurementJob.validate_videos)
-  Stage C  visitor_frame_selection       (through VisitorMeasurementJob.select_frames)
-  Stage F2 stage_f2_boundary_detection   classical gradient / line-search candidate detector (OpenCV + NumPy only)
-  Stage D  visitor_annotations           refinement of the chosen candidate (or of the visitor's two manual points)
-  Stage E2 visitor_measurement           identity / digest / confirmation gate, Phase 1 geometry, dimensions (top_variant = 0)
-  Stage F1 annotation_ui/core.py         manual correction (clicks, zoom / pan mapping, refinement, confirmation)
+  calibration adapter  visitor_calibration           (through VisitorMeasurementJob.validate_calibration)   -- IMPORTS a previously computed calibration.
+  video validation  visitor_video_validation      (through VisitorMeasurementJob.validate_videos)
+  frame selection  visitor_frame_selection       (through VisitorMeasurementJob.select_frames)
+  boundary detector stage_f2_boundary_detection   classical gradient / line-search candidate detector (OpenCV + NumPy only)
+  annotation backend  visitor_annotations           refinement of the chosen candidate (or of the visitor's two manual points)
+  measurement backend visitor_measurement           identity / digest / confirmation gate, original-estimator geometry, dimensions (top_variant = 0)
+  annotation core annotation_ui/core.py         manual correction (clicks, zoom / pan mapping, refinement, confirmation)
 
 Visitor-facing rules enforced here
-  * F2's top candidate is only a PROPOSAL.  Nothing reaches Stage E2 until the visitor explicitly confirms that boundary.
+  * boundary detector's top candidate is only a PROPOSAL.  Nothing reaches measurement backend until the visitor explicitly confirms that boundary.
   * A confirmation is bound to (set, boundary, source, candidate rank, annotation id + digest, refined-line digest, frame index, frame fingerprint).
     Changing the candidate / the manual points / the frame set removes it; ``export_for_measurement`` re-verifies every confirmation and refuses stale ones.
-  * Stage D / E2 PASS-WARNING-FAIL is respected: FAIL can never be confirmed; WARNING needs the exact Stage E2 ``Confirmation``.
+  * annotation backend / measurement-backend PASS-WARNING-FAIL is respected: FAIL can never be confirmed; WARNING needs the exact measurement backend ``Confirmation``.
   * Actual dimensions are OPTIONAL, live in ``ActualDimensions`` and are used only by ``validation_report`` AFTER an estimate exists.  They are never
     passed to the job, the detector, the pose, the triangulation or the dimension computation.
   * Calibration is IMPORTED (K, distortion, baseline).  This workflow does not calibrate from checkerboard images (see README_F6.md).
@@ -29,9 +29,9 @@ import sys
 import time
 import uuid
 import weakref
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Mapping
 
 import cv2
 import numpy as np
@@ -45,7 +45,7 @@ from room_measurement.pipeline import to_jsonable                               
 
 
 def _load_f1_core():
-    """The existing Stage F1 core, loaded by path under a private name (its generic module name ``core`` is not reserved here)."""
+    """The existing annotation core, loaded by path under a private name (its generic module name ``core`` is not reserved here)."""
     path = MODULE / "annotation_ui" / "core.py"; spec = importlib.util.spec_from_file_location("f1_annotation_core", path)
     mod = importlib.util.module_from_spec(spec); sys.modules.setdefault("f1_annotation_core", mod); spec.loader.exec_module(mod); return mod
 
@@ -55,8 +55,8 @@ f1core = sys.modules.get("f1_annotation_core") or _load_f1_core()
 SCHEMA = "csc8830.module7.stage_f6_visitor_workflow.v1"
 SOURCE_CANDIDATE, SOURCE_MANUAL = "candidate", "manual"
 VISITOR_ID = "f6_visitor"
-DEFAULT_SETS, MIN_SETS, MAX_SETS = 2, 2, 3          # two sets is the smallest configuration the Stage E2 regression exercised
-BOUNDARY_ORDER = tuple(VM.REQUIRED_LINES)            # AL_corner PL_corner PL_ceilF AR_corner PR_corner PR_ceilF (verified Phase 1 order)
+DEFAULT_SETS, MIN_SETS, MAX_SETS = 2, 2, 3          # two sets is the smallest configuration the measurement backend regression exercised
+BOUNDARY_ORDER = tuple(VM.REQUIRED_LINES)            # AL_corner PL_corner PL_ceilF AR_corner PR_corner PR_ceilF (verified original-estimator order)
 STEPS = ("Calibration", "Upload Videos", "Review Boundaries", "View Results")
 
 
@@ -74,11 +74,6 @@ DETECTION_TEXT = {"DETECTED": "Suggested line — please check it", "UNCERTAIN":
 
 
 def label_of(line: str) -> str: return LABELS[line]
-def camera_text(line: str) -> str:
-    a = f1core.association(line); cam = "LEFT camera" if a["camera"] == "left" else "RIGHT camera"
-    return f"{cam} · {a['placement'].replace('_', ' ')}"
-
-
 # ------------------------------------------------------------------ units and optional actual dimensions (validation only)
 UNIT_TO_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 DISPLAY_UNITS = ("mm", "m", "ft")
@@ -101,10 +96,6 @@ def to_mm(value, unit: str) -> float:
 def from_mm(mm: float, unit: str) -> float:
     if unit not in UNIT_TO_MM: raise ValueError(f"unknown unit {unit!r}")
     return float(mm) / UNIT_TO_MM[unit]
-
-
-def format_length(mm: float, unit: str) -> str:
-    v = from_mm(mm, unit); return f"{v:,.0f} mm" if unit == "mm" else f"{v:,.3f} {unit}" if unit == "m" else f"{v:,.2f} {unit}"
 
 
 @dataclass(frozen=True)
@@ -148,10 +139,10 @@ def validation_report(dimensions: Mapping | None, actual: ActualDimensions | Non
 
 # ------------------------------------------------------------------ calibration import (truthful: nothing is estimated here)
 def calibration_contract_from_phase1_json(d: Mapping, capture_mode: str | None, baseline_mm=None) -> dict:
-    """Map the saved Phase 1 / Recipe A calibration file layout onto the Stage A input contract.  Nothing is invented: the capture mode must be DECLARED by the
+    """Map the saved original-estimator / Recipe A calibration file layout onto the calibration adapter input contract.  Nothing is invented: the capture mode must be DECLARED by the
     caller (the file does not record it) and the baseline comes from the file (``physical_baseline_mm``) or from the caller."""
     try: left, right = d["left"], d["right"]
-    except (KeyError, TypeError): raise ValueError("not a recognised calibration file: expected 'left' and 'right' camera entries or the Stage A contract (K1, D1, K2, D2, ...)") from None
+    except (KeyError, TypeError): raise ValueError("not a recognised calibration file: expected 'left' and 'right' camera entries or the values K1, D1, K2, D2, ...") from None
     base = d.get("physical_baseline_mm") if baseline_mm is None else baseline_mm
     out = dict(K1=left.get("K"), D1=left.get("distortion_k1_k2_p1_p2_k3"), K2=right.get("K"), D2=right.get("distortion_k1_k2_p1_p2_k3"), image_size_wh=d.get("image_size_wh"), baseline_mm=base)
     if capture_mode: out["capture_mode"] = dict(left=capture_mode, right=capture_mode)
@@ -159,7 +150,7 @@ def calibration_contract_from_phase1_json(d: Mapping, capture_mode: str | None, 
 
 
 def parse_calibration_json(data: bytes | str, capture_mode: str | None = None, baseline_mm=None) -> tuple:
-    """-> (stage-A style dict | None, [problems]).  Accepts the Stage A contract directly or the saved Phase 1 layout."""
+    """-> (adapter-style dict | None, [problems]).  Accepts the calibration adapter contract directly or the saved original-estimator layout."""
     try: d = json.loads(data)
     except (ValueError, TypeError): return None, ["the file is not valid JSON"]
     if not isinstance(d, dict): return None, ["the calibration JSON must be an object"]
@@ -178,20 +169,20 @@ class BoundaryReview:
     set_index: int
     line_name: str
     source: str = SOURCE_CANDIDATE
-    rank: int | None = None                  # F2 candidate rank (1 = F2's top), or None
+    rank: int | None = None                  # Boundary detector candidate rank (1 = boundary detector's top), or None
     revision: int = 0                        # bumped on EVERY change of the selection
-    raw: dict | None = None                  # Stage D payload actually evaluated
-    result: dict | None = None               # JSON-able Stage D / E2 gate summary
+    raw: dict | None = None                  # Annotation backend payload actually evaluated
+    result: dict | None = None               # JSON-able annotation backend / measurement-backend gate summary
     confirmation: object | None = None       # visitor_measurement.Confirmation (WARNING only)
     acceptance: dict | None = None           # the visitor's explicit confirmation record (bound identity)
-    _ev: dict | None = None                  # Stage D evaluation (never persisted)
+    _ev: dict | None = None                  # Annotation backend evaluation (never persisted)
 
     @property
     def view_key(self) -> str: return self.line_name[:2]
 
 
 def _summarize(ev: dict, line: str, confirmation) -> dict:
-    """Stage E2 gate over one Stage D evaluation -> the summary the UI shows (same fields as the F1 prototype's summary)."""
+    """Measurement backend gate over one annotation backend evaluation -> the summary the UI shows (same fields as the annotation core prototype's summary)."""
     g = VM.gate_set(ev, [confirmation] if confirmation is not None else []); d = g["decisions"][line]
     e = [x for x in ev["entries"] if x["line_name"] == line][0]; r = e["result"]
     req = [q for q in g["confirmation_requests"] if q["line_name"] == line and q["scope"] == "annotation"]
@@ -209,7 +200,7 @@ class F6Error(RuntimeError):
 
 # ------------------------------------------------------------------ the workflow session
 class F6Session:
-    """One visitor, one isolated Stage E2 job (own temporary workspace).  Nothing is shared between sessions."""
+    """One visitor, one isolated measurement backend job (own temporary workspace).  Nothing is shared between sessions."""
 
     def __init__(self, n_sets: int = DEFAULT_SETS, job_kwargs: Mapping | None = None):
         if not isinstance(n_sets, int) or isinstance(n_sets, bool) or not MIN_SETS <= n_sets <= MAX_SETS: raise ValueError(f"n_sets must be an integer from {MIN_SETS} to {MAX_SETS}")
@@ -220,7 +211,7 @@ class F6Session:
 
     # ---- lifecycle
     def close(self):
-        """Removes only this session's own workspace (Stage B ``TemporaryVideoWorkspace``); videos given by path are never touched."""
+        """Removes only this session's own workspace (video validation ``TemporaryVideoWorkspace``); videos given by path are never touched."""
         if self.closed: return
         self.closed = True; self._manual = None; self.detections.clear(); self.reviews.clear(); self._finalizer()
 
@@ -238,11 +229,11 @@ class F6Session:
         self._reset_downstream(); r = self.job.validate_calibration(calibration); self._note("calibration", r); return r
 
     def submit_videos(self, videos: Mapping) -> dict:
-        """``videos``: placement_1_left / placement_1_right / placement_2_left / placement_2_right -> bytes or a read-only path (Stage B)."""
+        """``videos``: placement_1_left / placement_1_right / placement_2_left / placement_2_right -> bytes or a read-only path (video validation)."""
         self._reset_downstream(); r = self.job.validate_videos(videos); self._note("videos", r); return r
 
     def select_frames(self) -> dict:
-        """Stage C automatic frame selection, then Stage F2 candidate generation on every selected set."""
+        """Automatic frame selection, then boundary detector candidate generation on every selected set."""
         self._reset_downstream(); r = self.job.select_frames(self.n_sets); self._note("frames", r)
         if r["can_proceed"] and self.job.stage == "frames_selected": self.detect_boundaries()
         return r
@@ -261,7 +252,7 @@ class F6Session:
         fr = {vk: self.load_gray(si, vk) for vk in VM.VIEW_KEYS}
         return fr, {vk: self.frame_record(si, vk)["frame_fingerprint"] for vk in VM.VIEW_KEYS}, {vk: self.frame_record(si, vk)["frame_index"] for vk in VM.VIEW_KEYS}
 
-    # ---- step 3: automatic boundary suggestions (Stage F2, classical)
+    # ---- step 3: automatic boundary suggestions (boundary detector, classical)
     def detect_boundaries(self):
         if self.job.stage != "frames_selected": raise F6Error("frames must be selected before boundaries can be suggested")
         self.detections.clear(); self.reviews.clear(); self.detection_meta = {}; t0 = time.perf_counter()
@@ -294,7 +285,7 @@ class F6Session:
         rv = self.review(si, line); rv.source, rv.rank = SOURCE_MANUAL, None; self._invalidate(rv)
 
     def evaluate(self, si: int, line: str) -> dict | None:
-        """Stage D refinement + Stage E2 gate of the CURRENT selection (cached until the selection changes).  Manual boundaries are evaluated by F1's session."""
+        """Annotation backend refinement + measurement backend gate of the CURRENT selection (cached until the selection changes).  Manual boundaries are evaluated by annotation core's session."""
         rv = self.review(si, line)
         if rv.source == SOURCE_MANUAL: return self._sync_manual(rv)
         if rv.rank is None: return None
@@ -305,7 +296,7 @@ class F6Session:
         rv.raw, rv._ev = raw, ev; rv.result = _summarize(ev, line, rv.confirmation); return rv.result
 
     def confirm(self, si: int, line: str) -> bool:
-        """The visitor's explicit confirmation of the CURRENT selection.  PASS -> accepted.  WARNING -> accepted only with the exact Stage E2 confirmation.
+        """The visitor's explicit confirmation of the CURRENT selection.  PASS -> accepted.  WARNING -> accepted only with the exact measurement backend confirmation.
         FAIL / blocked -> False (never overridable)."""
         rv = self.review(si, line); res = self.evaluate(si, line)
         if res is None: return False
@@ -325,7 +316,7 @@ class F6Session:
                     coordinate_space=(rv.raw or {}).get("coordinate_space"), stage_d_status=r["status"], decision=r["decision"], warning_codes=list(r["warning_codes"]),
                     candidate_provenance=cand, f2_status=None if br is None else br.status, confirmed_by=VISITOR_ID, confirmed_at=time.time())
 
-    # ---- manual correction (Stage F1 session over this job's stored frames)
+    # ---- manual correction (annotation core session over this job's stored frames)
     def manual_session(self):
         if self._manual is None:
             recs = {(si, vk): f1core.FrameRecord(si, vk, self.frame_record(si, vk)["frame_index"], self.frame_record(si, vk)["frame_fingerprint"], tuple(self.job.cal.image_size), self.frame_record(si, vk)["preview_png"])
@@ -378,7 +369,7 @@ class F6Session:
         total = len(self.reviews); done = sum(1 for k in self.reviews if self.is_confirmed(*k)); return dict(confirmed=done, total=total, all_confirmed=total > 0 and done == total)
 
     def export_for_measurement(self) -> tuple:
-        """(annotations, confirmations) for Stage E2 -- ONLY boundaries whose visitor confirmation is still valid.  Raises if any is missing / stale / blocked."""
+        """(annotations, confirmations) for measurement backend -- ONLY boundaries whose visitor confirmation is still valid.  Raises if any is missing / stale / blocked."""
         anns, confs, bad = [], [], []
         want = [(si, ln) for si in range(self.job.n_sets) for ln in BOUNDARY_ORDER]
         for si, ln in want:
@@ -390,9 +381,9 @@ class F6Session:
         if bad: raise F6Error("cannot measure: " + " | ".join(bad))
         return anns, confs
 
-    # ---- step 6: measurement (Stage E2, unchanged)
+    # ---- step 6: measurement (measurement backend, unchanged)
     def pending_set_confirmations(self) -> list:
-        """Set-level Stage E2 warnings the visitor still has to confirm explicitly (after annotations were submitted)."""
+        """Set-level measurement backend warnings the visitor still has to confirm explicitly (after annotations were submitted)."""
         rv = (self.job.last_result or {}).get("annotation_review") or {}; have = {c.line_name for c in self.set_confirmations.values()}
         return [q for q in rv.get("confirmation_requests", []) if q["scope"] == "set_issue" and q["line_name"] not in have]
 
@@ -400,12 +391,12 @@ class F6Session:
         c = VM.Confirmation.from_request(request, VISITOR_ID, "the visitor accepted this set-level warning"); self.set_confirmations[(c.set_index, c.line_name)] = c
 
     def measure(self) -> dict:
-        """Submit the confirmed annotations and run the unchanged Stage E2 measurement.  Ground truth is not an input.  On failure NO dimensions are returned."""
+        """Submit the confirmed annotations and run the unchanged measurement backend measurement.  Ground truth is not an input.  On failure NO dimensions are returned."""
         if self.job.stage not in ("frames_selected", "annotations_reviewed", "measured"): raise F6Error("select frames and review the boundaries first")
         anns, confs = self.export_for_measurement()
         r = self.job.submit_annotations(anns)
         if not r["can_proceed"] and r["failures"]: self.measurement = r; return r
-        r = self.job.submit_confirmations(confs + list(self.set_confirmations.values()))      # Stage E2 rejects any confirmation whose digests no longer match
+        r = self.job.submit_confirmations(confs + list(self.set_confirmations.values()))      # Measurement backend rejects any confirmation whose digests no longer match
         if not r.get("can_proceed"): self.measurement = r; return r
         r = self.job.measure(); self.measurement = r; self._note("measure", r); return r
 
@@ -431,14 +422,3 @@ class F6Session:
 
 
 # ------------------------------------------------------------------ rendering helper (shared by the page and the screenshot script)
-def overlay_image(sess: F6Session, si: int, line: str, max_wh=(560, 900)) -> np.ndarray:
-    """Full frame with the proposed line (amber, dashed) and the Stage D refined line (green) -- both mapped into the distorted frame the visitor sees."""
-    rv = sess.review(si, line); gray = sess.load_gray(si, rv.view_key); full = (gray.shape[1], gray.shape[0]); view = f1core.make_view(full, f1core.ViewState(), max_wh=max_wh)
-    a = f1core.association(line); K, D = (sess.job.cal.K_left, sess.job.cal.D_left) if a["camera"] == "left" else (sess.job.cal.K_right, sess.job.cal.D_right)
-    res = sess.evaluate(si, line); clicked = refined = None
-    if rv.source == SOURCE_CANDIDATE and rv.rank is not None:
-        cl = sess.candidates(si, line)[rv.rank - 1]["line"]; clicked = f1core.line_polyline(dict(cl, span=tuple(cl["span"])), K, D)
-    if res and res.get("refined_line"): refined = f1core.line_polyline(res["refined_line"], K, D)
-    elif res and res.get("initial_line") and clicked is None: clicked = f1core.line_polyline(res["initial_line"], K, D)
-    pts = sess.manual_session().state(line, si).points if rv.source == SOURCE_MANUAL else ()
-    return f1core.render_view(gray, view, pts, clicked, refined)

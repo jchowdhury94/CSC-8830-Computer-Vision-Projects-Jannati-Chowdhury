@@ -20,6 +20,19 @@ def load_corners(side, pair_id):
     return np.loadtxt(CORNERS_DIR / f"{side}_{pair_id:02d}_corners.csv", delimiter=",").astype(np.float32)
 
 
+def standard_fields(cal, flags):
+    """The Question 1 standard NPZ calibration fields (the Model B file layout) for a calibration dict. Lengths are in mm.
+
+    flags: the OpenCV single-camera calibration flags, which record the distortion model (MONO_FLAGS for Model B).
+    """
+    f64 = lambda v: np.asarray(v, np.float64)
+    return dict(K_left=f64(cal["K1"]), D_left=f64(cal["D1"]).reshape(1, -1), K_right=f64(cal["K2"]),
+                D_right=f64(cal["D2"]).reshape(1, -1), R=f64(cal["R"]), T=f64(cal["T"]).reshape(3, 1), E=f64(cal["E"]),
+                F=f64(cal["F"]), rms=f64(cal["stereo_rms"]), baseline_mm=f64(cal["baseline_mm"]), rms_left=f64(cal["rms_left"]),
+                rms_right=f64(cal["rms_right"]), image_size=np.array(cal["image_size"], np.int64),
+                flags=np.array(int(flags), np.int64), pairs=np.array(cal["pairs"], np.int64))
+
+
 def load_model_b(path=MODEL_B_NPZ):
     """Stored Model B as a dict: K1, D1 (left), K2, D2 (right), R, T, F, plus rms/baseline for reference."""
     z = np.load(path)

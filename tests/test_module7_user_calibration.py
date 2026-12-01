@@ -1,4 +1,4 @@
-"""Phase 1 tests for the visitor stereo calibration core (stereo_measure/user_calibration.py).
+"""original-estimator tests for the visitor stereo calibration core (stereo_measure/user_calibration.py).
 
 Synthetic rigs with known parameters check parameter recovery, distortion-model selection, corner-ordering resolution and warning
 logic. Rendered checkerboard images check detection. The 30 real calibration pairs (skipped if absent) check the whole pipeline

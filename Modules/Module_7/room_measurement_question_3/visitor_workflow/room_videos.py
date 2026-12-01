@@ -1,4 +1,4 @@
-"""Stage F8.31A: the four room videos -- slots, limits and metadata validation (NO Streamlit import, no reconstruction).
+"""The four room videos -- slots, limits and metadata validation (NO Streamlit import, no reconstruction).
 
 Four recordings are required, from the SAME two cameras in the SAME physical arrangement used for calibration:
 
@@ -9,9 +9,9 @@ The camera of a recording is decided by the upload SLOT, never by a file name.  
 (``video_check.inspect_video``: signature, MP4/MOV header, decoder in a separate process) already produced.  It never decodes, resizes, crops,
 rotates or resamples a video, and it changes no acceptance rule of Method J:
 
-* Duration / frame-count / fps / pixel ranges are the EXISTING F6 Stage B limits (``visitor_video_validation.DEFAULT_VIDEO_LIMITS``), imported, not invented.
-* Calibration compatibility follows the existing F6 order (orientation, then resolution, then capture-mode provenance) on the ACCEPTED calibration.
-* The per-file size limit is ``room_file_limit_bytes()`` (default 1024 MB), shared by the uploader and, through ``room_video_limits()``, by the F6 validation of the next phase.
+* Duration / frame-count / fps / pixel ranges are the EXISTING core workflow video validation limits (``visitor_video_validation.DEFAULT_VIDEO_LIMITS``), imported, not invented.
+* Calibration compatibility follows the existing core workflow order (orientation, then resolution, then capture-mode provenance) on the ACCEPTED calibration.
+* The per-file size limit is ``room_file_limit_bytes()`` (default 1024 MB), shared by the uploader and, through ``room_video_limits()``, by the core workflow validation of the next phase.
 * Everything else (unequal left/right length, an unvalidated resolution) is a RECOMMENDATION and never blocks.
 
 Hard errors block ``Continue to Frame Selection``; warnings never do.
@@ -29,10 +29,10 @@ for _p in (str(MODULE), str(MODULE.parent), str(HERE), str(MODULE / "f8_chunk_po
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from room_measurement import visitor_video_validation as VV       # noqa: E402  (the existing F6 limits; imported, never copied)
+from room_measurement import visitor_video_validation as VV       # noqa: E402  (the existing core workflow limits; imported, never copied)
 from chunk_store import Limits, MiB, env_limits                   # noqa: E402
 
-# slot id -> (viewpoint, camera, label, F6 video key)
+# slot id -> (viewpoint, camera, label, core workflow video key)
 ROOM_UPLOAD_SLOTS = ("p1_left", "p1_right", "p2_left", "p2_right")
 SLOT_INFO = {
     "p1_left": (1, "left", "Viewpoint 1 · Left camera video", "placement_1_left"),
@@ -75,12 +75,12 @@ def f6_key(slot: str) -> str:
     return SLOT_INFO[slot][3]
 
 
-DEFAULT_ROOM_MAX_FILE_MB = 1024          # per room video; the F8 uploader's long-standing default
+DEFAULT_ROOM_MAX_FILE_MB = 1024          # per room video; the application uploader's long-standing default
 ABSOLUTE_MAX_ROOM_FILE_MB = 2048         # hard ceiling for the F8_ROOM_MAX_FILE_MB override, so a misconfiguration cannot make storage unbounded (4 files = 8 GB at most)
 
 
 def room_file_limit_bytes(base: Limits | None = None) -> int:
-    """THE per-file size limit for a room video: one number used by the uploader (``room_limits``), by this module's validation and by the F6 limits that the
+    """THE per-file size limit for a room video: one number used by the uploader (``room_limits``), by this module's validation and by the core workflow limits that the
     next phase must hand to the measurement job (``room_video_limits``).  ``F8_ROOM_MAX_FILE_MB`` overrides it; without a (valid) override it is the uploader's own
     per-file cap (``F8_MAX_FILE_MB``, default 1024 MB).  The result is clamped to 1 .. ``ABSOLUTE_MAX_ROOM_FILE_MB``.  ``base`` is only for tests that build a custom ``Limits``."""
     try:
@@ -93,10 +93,10 @@ def room_file_limit_bytes(base: Limits | None = None) -> int:
 
 
 def room_video_limits() -> "VV.VideoLimits":
-    """The F6 Stage B limits to use for room videos: the existing ``DEFAULT_VIDEO_LIMITS`` with ONLY the file-size ceiling replaced by ``room_file_limit_bytes()``.
-    F6's 200 MB figure is an upload-policy value (its source comment: "matches Streamlit's default upload cap"), not a decoder limit: videos are decoded as a stream,
-    never loaded or copied whole, and processing cost is bounded by the unchanged duration, frame-size and frame-memory limits.  The F6 default itself is not modified.
-    F8.31B must pass this object as ``JobLimits(video=...)`` so that a file accepted here is never rejected for its size by the next stage."""
+    """The core workflow video validation limits to use for room videos: the existing ``DEFAULT_VIDEO_LIMITS`` with ONLY the file-size ceiling replaced by ``room_file_limit_bytes()``.
+    core workflow's 200 MB figure is an upload-policy value (its source comment: "matches Streamlit's default upload cap"), not a decoder limit: videos are decoded as a stream,
+    never loaded or copied whole, and processing cost is bounded by the unchanged duration, frame-size and frame-memory limits.  The core workflow default itself is not modified.
+    must pass this object as ``JobLimits(video=...)`` so that a file accepted here is never rejected for its size by the next stage."""
     return replace(VV.DEFAULT_VIDEO_LIMITS, max_file_bytes=room_file_limit_bytes())
 
 
@@ -148,7 +148,7 @@ class RoomSetReport:
 
     @property
     def n_valid(self) -> int:
-        """F8.31D-2: videos that passed the checks (a rejected upload is NOT counted).  Display only: readiness is still ``ready``."""
+        """Videos that passed the checks (a rejected upload is NOT counted).  Display only: readiness is still ``ready``."""
         return sum(1 for r in self.slots.values() if r.status in (OK, WARN))
 
     @property
@@ -168,7 +168,7 @@ def orientation_of(w, h) -> str:
     return "portrait" if h > w else "landscape" if w > h else "square"
 
 
-# ------------------------------------------------------------------ admission for the upload inspector (Phase D.3)
+# ------------------------------------------------------------------ admission for the upload inspector
 class InspectionBusy(Exception):
     """The inspector could not be started right now because the server is busy.  NOT a verdict on the video: the caller must not cache it and should check again later."""
 
@@ -265,7 +265,7 @@ def assess_room_set(uploads: dict, calibration: dict | None, slots: tuple = ROOM
     sizes = {(r.facts["width"], r.facts["height"]) for r in good.values()}
     if len(sizes) > 1 and not any("different frame sizes" in m for m in rep.set_errors):
         rep.set_errors.append(f"The {count} videos do not all have the same frame size (" + ", ".join(f"{w} × {h}" for w, h in sorted(sizes)) + f"). The same two cameras and settings must be used for all {count}. Nothing is resized.")
-    # ---- calibration compatibility (existing F6 order: orientation, resolution, capture-mode provenance)
+    # ---- calibration compatibility (existing core workflow order: orientation, resolution, capture-mode provenance)
     if rep.calibration_size_wh:
         cw, ch = rep.calibration_size_wh
         for s, r in good.items():

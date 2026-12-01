@@ -9,18 +9,17 @@ import f8_visitor_service as S
 
 UI_PREFIXES = ("f8i_fs_", "f8i_bd_", "f8i_an_", "f8i_rm_pending", "f8i_m_new_ask", "f8i_m_recalc", "f8i_m_err", "f8i_vp_pending", "f8i_tv_")
 WALL_NAME = {"A": "First wall", "B": "Second wall"}
-SECOND_WALL_ACTION = "Continue to Wall B — Room Length"
-SECOND_WALL_HINT = "Upload stereo videos of the perpendicular wall to estimate the room's length."
+SECOND_WALL_ACTION = "Continue to Room Length Measurement"
+CALCULATE_LABEL = {"A": "Calculate Width and Height", "B": "Calculate Room Length"}      # the one primary button of Section 3.3
+SECOND_WALL_HINT = "Upload stereo videos of an adjacent wall to estimate the room's length."
 
 
-# Two-step wording (presentation only).  Wall A gives the room's width and height; Wall B (the perpendicular wall) gives its length.
-WALL_STEP = {"A": "Step 1 of 2 — Measure Wall A (Room Width)", "B": "Step 2 of 2 — Measure Wall B (Room Length)"}
-WALL_HEADING = {"A": "Wall A — Room Width", "B": "Wall B — Room Length"}
-WALL_UPLOAD_HINT = {"A": "Upload four stereo videos of the first wall to estimate the room's width and height.",
-                    "B": "Upload four stereo videos of the perpendicular wall to estimate the room's length."}
-WALL_UPLOAD_HINT_3 = {"B": "Upload six stereo videos (three viewpoints: left end, middle and right end of the wall) to estimate the room's length."}
-WALL_A_DONE_TITLE = "Wall A Measured — Step 1 of 2"
-WALL_A_DONE_TEXT = "The first wall has been measured. Next, measure the perpendicular wall to estimate the room's length."
+# Two-step wording (presentation only).  Internally the first wall is "A" (room width and height) and the adjacent wall is "B" (room length); visitors see the measurement names.
+WALL_LABEL = {"A": "Width & Height", "B": "Length"}                    # compact labels (workflow indicator, breadcrumbs)
+WALL_STEP = {"A": "Step 1 of 2 — Room Width and Height Measurement", "B": "Step 2 of 2 — Room Length Measurement"}
+WALL_HEADING = {"A": "Room Width and Height Measurement", "B": "Room Length Measurement"}
+WALL_A_DONE_TITLE = "Width and Height Measured — Step 1 of 2"
+WALL_A_DONE_TEXT = "The room width and height have been measured. Next, measure an adjacent wall to estimate the room's length."
 WALL_STEPS = ("room", "frames", "measure")                      # the pages that belong to one wall (every earlier page belongs to the shared calibration)
 
 
@@ -45,7 +44,7 @@ def switch_wall(sess, ss, wall: str, step: str | None = None):
 
 
 def start_second_wall(sess, ss):
-    """Begin the second wall: keeps Wall A's videos, boundaries, result and the shared calibration; Wall B starts at its own four uploads."""
+    """Begin the second wall: keeps Wall A's videos, boundaries, result and the shared calibration; Wall B starts at its own preparation sections."""
     switch_wall(sess, ss, "B", "room")
 
 

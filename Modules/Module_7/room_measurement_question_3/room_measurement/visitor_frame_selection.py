@@ -1,6 +1,6 @@
-"""Visitor automatic stereo frame-set selection (Phase 2B, Stage C).
+"""Visitor automatic stereo frame-set selection.
 
-Input : four videos -- left/right for placement 1 and left/right for placement 2 (Stage B validates them).
+Input : four videos -- left/right for placement 1 and left/right for placement 2 (video validation validates them).
 Output: ``n_sets`` frame sets.  Each set is one left+right frame pair in placement 1 and one in placement 2, plus diagnostics.
 
 Nothing here estimates pose or measures anything, and no ground truth is used.  Source videos are only ever read.
@@ -32,8 +32,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -45,7 +44,7 @@ from .visitor_video_validation import ValidationResult, validate_visitor_videos
 
 PLACEMENTS = ("placement_1", "placement_2")
 SOURCE_NOTE = ("Frames are selected from reduced-resolution previews; the indices refer to 0-based sequential decoding of the full video "
-               "(the Phase 1 convention) and the full-resolution frames can be re-extracted with extract_selected_frames().")
+               "(the original estimator's convention) and the full-resolution frames can be re-extracted with extract_selected_frames().")
 SYNC_NOTE = ("Left/right frames are paired by stereo-match evidence, not by timestamp.  This is only defensible for a static scene and a "
              "rigid rig; it says nothing about moving scenes.")
 
@@ -56,11 +55,11 @@ class FrameSelectionError(RuntimeError):
 
 @dataclass(frozen=True)
 class SelectionConfig:
-    """Generic engineering limits.  None of these were fitted to the original room or to its ground truth; see tests and the Stage C report."""
+    """Generic engineering limits.  None of these were fitted to the original room or to its ground truth; see tests and the frame selection report."""
     n_candidates: int = 16               # per video; raised to 3 * n_sets when that is larger
     preview_long_side: int = 800         # reduced resolution used for all quality evaluation
     n_features: int = 2000               # SIFT cap on previews
-    contrast_threshold: float = 0.04     # SIFT, same value the Phase 1 matcher uses
+    contrast_threshold: float = 0.04     # SIFT, same value the original-estimator matcher uses
     min_features: int = 150              # below this a frame is "low texture"
     min_gray_std: float = 3.0            # below this a frame is "blank"
     min_relative_sharpness: float = 0.25  # reject when Laplacian variance < this * median of the video's valid candidates
@@ -496,7 +495,7 @@ def select_frame_sets(left_video_1, right_video_1, left_video_2, right_video_2, 
                       validation: ValidationResult | None = None) -> FrameSelectionResult:
     """Select ``n_sets`` stereo frame sets from four videos.  Never raises for bad input: returns status FAILED with Issues.
 
-    ``validation`` is the Stage B result; when omitted Stage B is run here.  A FAILED result carries no frame sets."""
+    ``validation`` is the video validation result; when omitted video validation is run here.  A FAILED result carries no frame sets."""
     cfg = config or DEFAULT_CONFIG; t_start = time.perf_counter(); timers = _Timers(); issues: list = []; placements = {}; mem0 = _peak_rss_mb()
     paths = dict(left_video_1=left_video_1, right_video_1=right_video_1, left_video_2=left_video_2, right_video_2=right_video_2)
     if not isinstance(n_sets, int) or isinstance(n_sets, bool) or not 1 <= n_sets <= cfg.max_sets:
@@ -610,7 +609,7 @@ def select_frame_sets(left_video_1, right_video_1, left_video_2, right_video_2, 
 
 
 def extract_selected_frames(result: FrameSelectionResult, left_video_1, right_video_1, left_video_2, right_video_2):
-    """Re-extract the selected FULL-resolution grayscale frames (Phase 1 convention: sequential decode, BGR2GRAY), decoding each video once.
+    """Re-extract the selected FULL-resolution grayscale frames (original-estimator convention: sequential decode, BGR2GRAY), decoding each video once.
     Returns [{'placement_1': {'left','right'}, 'placement_2': {...}} per set].  Raises ValueError for a FAILED result."""
     if not result.can_proceed:
         raise ValueError("no frames were selected (result status is FAILED)")

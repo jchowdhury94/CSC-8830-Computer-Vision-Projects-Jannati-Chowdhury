@@ -1,5 +1,5 @@
 {
-  "description": "Saved Model B results from the original Stage 10 / 10G / 10H runs, used only to verify the standalone pipeline. Pairs 1-2: full float precision (Stage 10 per_pair_measurements.csv). Pair 3: 4 decimals (Stage 10G / 10H CSVs).",
+  "description": "Saved Model B results from the original experiment runs, used only to verify the standalone pipeline. Pairs 1-2: full float precision (original per-pair measurement table). Pair 3: 4 decimals (original result tables).",
   "model_b_npz_sha256": "c66c35519fa9a9b34d6b4795a08d95906067dc05cab0ccef9f6defa397027c94",
   "ground_truth_mm": {
     "width": 305.0,

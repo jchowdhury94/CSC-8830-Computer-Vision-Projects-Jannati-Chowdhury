@@ -1,4 +1,4 @@
-"""Stage F8.5: resource monitoring for the calibration worker (NO Streamlit import; standard library only).
+"""Resource monitoring for the calibration worker (NO Streamlit import; standard library only).
 
 Measures, per processing stage: wall-clock time, parent RSS, worker-tree RSS, worker-tree PSS (Linux ``smaps_rollup``; PSS splits shared pages
 between processes so it is not double-counted), container (cgroup v2 / v1) memory and CPU throttling, CPU seconds, and temporary-disk usage.

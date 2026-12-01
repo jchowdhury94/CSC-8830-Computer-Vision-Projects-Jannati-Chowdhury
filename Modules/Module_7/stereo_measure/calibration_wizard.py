@@ -17,6 +17,7 @@ Pair indices are 0-based internally; ``number`` / pair ids are the 1-based numbe
 """
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -42,7 +43,7 @@ class WizardError(RuntimeError):
 
 def new_state():
     return {"settings": dict(DEFAULT_SETTINGS), "n_pairs": DEFAULT_PAIRS, "current": 0, "photos": {}, "excluded": set(),
-            "slot_gen": {}, "_resolve": None}
+            "slot_gen": {}, "manual_camera": {}, "_resolve": None}
 
 
 def slot_key(index, side):
@@ -272,6 +273,15 @@ def evaluate(state):
                 signature=digest)
 
 
+def _photo_issue(number, side, rec):
+    """What is wrong with one unusable photograph and how to fix it."""
+    if rec["status"] in ("not_found", "irregular"):
+        how = "" if rec["status"] == "not_found" else "reliably "
+        return (f"The checkerboard could not be {how}detected in the {side} image of Pair {number}. Replace it with a sharp image "
+                "showing the entire checkerboard, or exclude this pair.")
+    return f"Pair {number}, {side} image: {rec['message']} Replace the photograph or exclude this pair."
+
+
 def validate_run(settings_ok, ev, max_listed=3):
     """Actionable reasons why a calibration cannot run yet, built from the real evaluation. Empty list = ready."""
     if not settings_ok:
@@ -284,11 +294,11 @@ def validate_run(settings_ok, ev, max_listed=3):
             continue
         n = r["number"]
         if r["status"] == INCOMPLETE:
-            issues.append(f"Pair {n} is incomplete. Upload both the left and right checkerboard photographs.")
+            issues.append(f"Pair {n} is incomplete. Upload both the left and right checkerboard photographs, or exclude this pair.")
         elif any(rec is not None and rec["status"] != "ok" for rec in (r["left"], r["right"])):
-            issues.append(f"Checkerboard corners could not be detected in Pair {n}. Replace the photograph or exclude this pair.")
+            issues.extend(_photo_issue(n, side, r[side]) for side in SIDES if r[side]["status"] != "ok")
         elif r["status"] != VALID:
-            issues.append(" ".join(r["messages"]) or f"Pair {n} is not valid. Replace its photographs or exclude it.")
+            issues.append((" ".join(r["messages"]) or f"Pair {n} is not valid.") + " Replace its photographs or exclude this pair.")
     shown = issues[:max_listed]
     if len(issues) > max_listed:
         shown.append(f"{len(issues) - max_listed} more pair(s) have problems; see the pair list above.")
@@ -333,3 +343,129 @@ def is_current(state, model):
     if model.get("source") != SOURCE_NEW:
         return True
     return model.get("input_signature") == evaluate(state)["signature"]
+
+
+# ---------------------------------------------------------------- camera information (display and file metadata only)
+
+def detected_camera(state, side):
+    """(photo-metadata summary, most common image size or None, number of readable photos) for one camera's active slots."""
+    records = [state["photos"].get(slot_key(i, side)) for i in range(state["n_pairs"])]
+    records = [r for r in records if r is not None and r.get("size")]
+    if not records:
+        return {}, None, 0
+    info, _ = uc.camera_info_from_photos(records)
+    return info, Counter(r["size"] for r in records).most_common(1)[0][0], len(records)
+
+
+def parse_focal(text):
+    """A typed focal length in millimetres, or None when blank or not a positive plausible number."""
+    try:
+        value = float(str(text).strip())
+    except ValueError:
+        return None
+    return value if np.isfinite(value) and 0 < value <= 2000 else None
+
+
+def set_manual_camera(state, side, field, text):
+    state["manual_camera"].setdefault(side, {})[field] = str(text).strip()
+
+
+def apply_manual_camera(state, model):
+    """Record typed camera details in a computed calibration under ``manual_*`` keys, apart from the detected metadata (so they are
+    never compared with later photo metadata), and only for details the calibration photos did not provide."""
+    camera = model.setdefault("camera", {})
+    for side in SIDES:
+        info = camera.setdefault(side, {})
+        info.pop("manual_camera", None)
+        info.pop("manual_focal_length_mm", None)
+        typed = state["manual_camera"].get(side, {})
+        if typed.get("camera") and not (info.get("make") or info.get("model")):
+            info["manual_camera"] = typed["camera"][:100]
+        focal = parse_focal(typed.get("focal", ""))
+        if focal is not None and not info.get("focal_length_mm"):
+            info["manual_focal_length_mm"] = focal
+
+
+# ---------------------------------------------------------------- feedback
+
+def statistics_warnings(model):
+    """The calibration quality checks (same thresholds as user_calibration.calibrate_stereo) that can be evaluated from the numbers a
+    saved file holds. Used for files without stored warnings; checks needing the checkerboard views cannot be repeated."""
+    out = []
+    add = lambda code, message="": out.append(dict(code=code, message=message))   # noqa: E731
+    sizes = {"left": model["image_size_left"], "right": model["image_size_right"]}
+    scale = max(max(s) for s in sizes.values()) / 4000
+    for side, key in (("left", "rms_left"), ("right", "rms_right")):
+        if model[key] > uc.RMS_MONO_WARN_PER_4000PX * max(sizes[side]) / 4000:
+            add("rms_mono", f"The {side} camera")
+    if model["stereo_rms"] > uc.RMS_STEREO_WARN_PER_4000PX * scale:
+        add("rms_stereo")
+    metrics = model.get("metrics") or {}
+    if metrics.get("epipolar_px") and metrics["epipolar_px"]["median"] > uc.EPIPOLAR_WARN_PER_4000PX * scale:
+        add("epipolar")
+    for side, key in (("left", "K1"), ("right", "K2")):
+        K, (w, h) = model[key], sizes[side]
+        if not (0 <= K[0, 2] <= w and 0 <= K[1, 2] <= h):
+            add("principal_point_outside", f"The {side} camera")
+        elif max(abs(K[0, 2] / w - 0.5), abs(K[1, 2] / h - 0.5)) > 0.15:
+            add("principal_point_offset", f"The {side} camera")
+        if not 0.8 < K[0, 0] / K[1, 1] < 1.25:
+            add("focal_ratio", f"The {side} camera")
+    distance = (model.get("board") or {}).get("distance_mm")
+    if distance:
+        if model["baseline_mm"] / (0.5 * (distance["min"] + distance["max"])) < 0.01:
+            add("short_baseline")
+        if distance["max"] / distance["min"] < 1.2:
+            add("distance_spread")
+    if metrics.get("board_square_scale") and abs(metrics["board_square_scale"]["median"] - 1) > 0.02:
+        add("board_scale")
+    if model.get("pairs_valid", len(model["pairs"])) < uc.RECOMMENDED_PAIRS[0]:
+        add("few_pairs")
+    return out
+
+
+ADVICE = {
+    "rms_mono": "The {side} reprojection error is elevated. Use sharp, evenly lit photographs with the whole flat checkerboard visible.",
+    "rms_stereo": "Elevated stereo reprojection error may reduce measurement accuracy. If recalibrating, keep both cameras fixed and "
+                  "ensure each stereo pair captures the same checkerboard position.",
+    "epipolar": "Matching left and right corners do not align closely. Check that neither the cameras nor the board moved within a pair.",
+    "principal_point_outside": "The estimated {side} image centre falls outside the image. Add pairs with the board near the edges and "
+                               "corners, using the same zoom and no cropping.",
+    "principal_point_offset": "The estimated {side} image centre is unusually far from the middle. Add pairs with the board near the "
+                              "edges and corners, using the same zoom and no cropping.",
+    "focal_ratio": "The horizontal and vertical focal-length estimates of the {side} differ more than expected. If recalibrating, use "
+                   "unresized photographs and add tilted views.",
+    "short_baseline": "The camera separation is very small for the board distance, so depth will be sensitive to small pixel errors. "
+                      "You could place the cameras farther apart; changing their positions requires a new calibration.",
+    "board_scale": "The reconstructed squares do not match the square size. Check the entered square size and that each pair matches.",
+    "tilt_diversity": "Capture additional pairs with the checkerboard tilted at different angles.",
+    "coverage": "Capture additional pairs with the checkerboard near the edges and corners of the images.",
+    "distance_spread": "Capture additional pairs with the checkerboard at different distances.",
+    "few_pairs": f"Adding pairs, up to {uc.RECOMMENDED_PAIRS[0]}-{uc.RECOMMENDED_PAIRS[1]}, is recommended.",
+}
+
+
+def feedback(model):
+    """Short, actionable advice for a calibration, from its recorded warnings (or its statistics when it records none) and the
+    camera-setting notes of a calibration computed here. Advice only: nothing here blocks the calibration."""
+    warnings = model.get("warnings")
+    if warnings is None:
+        warnings = statistics_warnings(model)
+    outliers = [p["pair"] for p in model.get("per_pair") or [] if p.get("outlier")]
+    out = []
+    for item in warnings:
+        code, message = item["code"], item["message"]
+        if code == "pair_outlier":
+            named = re.match(r"Pair (\d+) ", message)
+            pairs = [int(named.group(1))] if named else outliers
+            for number in pairs:
+                out.append(f"Consider replacing or excluding Pair {number}: its reprojection error is substantially higher than the "
+                           "other pairs.")
+            continue
+        side = re.match(r"The (left|right) ", message)
+        text = ADVICE[code].replace("{side}", f"{side.group(1)} camera" if side else "camera") if code in ADVICE else message
+        out.append(text)
+    for note in model.get("camera_notes") or []:
+        if "disagree" in note:
+            out.append(f"{note.split(';')[0].rstrip('.')}. Keep the same lens, zoom and orientation in every photograph.")
+    return list(dict.fromkeys(out))

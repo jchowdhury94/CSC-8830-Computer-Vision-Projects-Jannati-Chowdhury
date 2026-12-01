@@ -1,34 +1,35 @@
-"""Three-viewpoint Wall B page: frame sets (1) and the seven-line boundary marking (2), then review (3).  Streamlit drawing only; every rule lives in ``three_view_workflow``.
+"""Three-viewpoint page: 3.1 automatic frame sets, 3.2 the marking of the required boundaries, 3.3 review.  Streamlit drawing only; every rule lives in ``three_view_workflow``.
 
-It reuses the existing annotation components: the crop-based zoom / pan and the exactly invertible click -> original-pixel mapping of ``annotation_ui.core`` (``f1``), the same two-click
-image component, and the shared sandboxed preview / extraction worker.  Session-state keys all start with ``f8i_tv_`` (parked per wall by ``f8_walls``).  A click is converted back to the
-ORIGINAL full-resolution, lens-distorted frame before anything is stored; previews are reduced copies for display only.  Nothing here matches features or measures.
+It reuses the existing annotation components: the crop-based zoom / pan and the exactly invertible click -> original-pixel mapping of ``annotation_ui.core`` (``f1``), the shared
+compact viewport with the magnified precision panel (``f8_precision``), the section cards and frame previews of the two-viewpoint page, and the shared sandboxed preview / extraction
+worker.  Session-state keys all start with ``f8i_tv_`` (parked per wall by ``f8_walls``).  A point is stored in the ORIGINAL full-resolution, lens-distorted frame before anything else
+happens; previews are reduced copies for display only.  Nothing here matches features or measures.
+
+The frame sets are the workflow's automatic proposal (frames spread evenly through the recordings, the same number in all six videos) and are read at full quality
+automatically; the visitor no longer edits frame numbers or confirms the frames.
 """
 from __future__ import annotations
 
 import streamlit as st
-from PIL import Image
-from streamlit_image_coordinates import streamlit_image_coordinates
 
+import f8_frames_page as FP
+import f8_measure_page as MP
+import f8_precision as PA
 import f8_ui_text as UT
 import f8_visitor_service as S
 import f8_walls as WL
 import room_frames as RF
-import room_videos as RV
 import three_view_workflow as TVW
 
 f1 = S.F.f1core
-STATUS_ICON = {"marked": "ok", "unavailable": "warn", "partial": "edit", "empty": "todo", "stale": "bad"}
-STATUS_TEXT = {"marked": "marked", "unavailable": "not visible", "partial": "one point", "empty": "not marked", "stale": "mark again"}
-INTRO = ("Three viewpoints (left end, middle, right end of the wall) are used together. Choose the frames, then mark the wall corners and the ceiling line. "
-         "Keep each camera pair still while you record: the same frame number is used in all six videos.")
-GUIDE = {
-    "vertical": ("Click two points on the vertical edge where the two walls meet (the wall corner): one near the top and one near the bottom of the part you can see, far apart. "
-                 "If the lower part is hidden by furniture, mark the visible part of the edge."),
-    "horizontal": ("Click two points along the line where the wall meets the ceiling. This line is optional (it is not used for the length). "
-                   "If you cannot see it, choose “Not visible in this frame”."),
-}
-END_TEXT = {1: "the LEFT end of the wall", 3: "the RIGHT end of the wall"}
+STATUS_ICON = {"marked": "ok", "unavailable": "warn", "partial": "edit", "pending": "edit", "empty": "todo", "stale": "bad"}
+STATUS_TEXT = {"marked": "accepted", "unavailable": "not visible", "partial": "only one point", "pending": "not accepted yet", "empty": "not marked", "stale": "mark again"}
+RESOLVED = ("marked", "unavailable")             # nothing more is asked for such a boundary
+COPY = "Use Points from Frame Set 1"
+NOT_VISIBLE = "Not Visible in This Frame"
+KIND = {"vertical": "corner", "horizontal": "ceilF"}
+HEIGHT_NOTE = "Required for the height. If it is not visible, this frame set cannot be used."
+END_TEXT = {1: "This is the corner at the left end of the wall.", 3: "This is the corner at the right end of the wall."}
 
 
 def _flash(msg):
@@ -49,6 +50,37 @@ def _go_safe(sess, step):
         st.session_state["f8i_msg"] = str(e)
 
 
+def _auto_extract(wf):
+    """Read the proposed frame sets at full quality once (no visitor confirmation).  A failure is remembered with its reason and shown until Try again; never retried in a loop."""
+    rec = st.session_state.setdefault("f8i_tv_auto", {})
+    if wf.confirmed or id(wf) in rec:
+        return
+    with st.spinner("Selecting the frames automatically…"):
+        try:
+            wf.extract_frames()
+        except (RF.WorkflowError, S.ServiceError) as e:
+            rec[id(wf)] = str(e)
+
+
+def accepted_count(wf) -> tuple:
+    """(accepted boundaries, requested boundaries) over all selected frame sets."""
+    walk = _walk(wf)
+    return sum(wf.line_status(i, n) == "marked" for i, n in walk), len(walk)
+
+
+def step_states(wf, rd) -> dict:
+    """3.2 is "done" only when EVERY boundary of every selected frame set is accepted; "ready" means enough frame sets are ready for measurement while annotations remain."""
+    s1 = bool(wf.confirmed)
+    done, total = accepted_count(wf)
+    s2 = "locked" if not s1 else "done" if done == total else "ready" if rd["ready"] else "active"
+    return {1: "done" if s1 else "active", 2: s2, 3: "active" if s1 and rd["ready"] else "locked"}
+
+
+def partial_notice(ready: int, n_sets: int) -> str:
+    rest = n_sets - ready
+    return (f"{ready} of {n_sets} frame sets are ready for measurement. You may continue with the completed frame sets or finish annotating the remaining frame set{'' if rest == 1 else 's'}.")
+
+
 def render_frames_3(svc, sess):
     ss = st.session_state
     stt = svc.frame_state(sess)
@@ -65,80 +97,58 @@ def render_frames_3(svc, sess):
             st.markdown(UT.line("bad", p))
         st.button("Upload the videos again", key="f8i_tv_reup", type="primary", on_click=lambda: _go_safe(sess, "room")); return
     wf = stt["workflow"]; ctx = svc.calibration_context(sess)
+    _auto_extract(wf)
     with top:
         if ss.get("f8i_tv_msg"):
             st.warning(ss.pop("f8i_tv_msg"))
-        st.success(f"Accepted calibration · {UT.baseline_line(ctx['baseline_mm'], ctx.get('baseline_source'))} · Image {ctx['image_size_wh'][0]}×{ctx['image_size_wh'][1]} px · every selection stays tied to it.")
-        st.markdown(INTRO)
-    with st.container(border=True, key="f8i_tv_box1"):
-        _step1(svc, sess, wf)
-    if not wf.confirmed:
-        st.caption(":material/lock: Boundaries open after you confirm the frame selection."); return
-    with st.container(border=True, key="f8i_tv_box2"):
-        _step2(svc, sess, wf)
-    with st.container(border=True, key="f8i_tv_box3"):
-        _step3(svc, sess, wf)
+        FP.calibration_notice(sess, ctx)
+    rd = wf.readiness()
+    states = step_states(wf, rd)
+    lock3 = (rd["missing"][-1] if rd["missing"] else None)
+    for n in (1, 2, 3):
+        state = states[n]
+        with st.container(border=True, key=f"f8i_stepbox_t{n}"):                       # the same section cards as the two-viewpoint page
+            with st.container(key=f"f8i_stmark_t{n}_{state}"):
+                FP._fs_head(n, state, lock=(f"Locked. {lock3}" if n == 3 and lock3 and wf.confirmed else None), note=("{} of {} boundaries accepted".format(*accepted_count(wf)) if state == "ready" else None))
+            if state == "locked":
+                continue
+            if n == 1:
+                _step1(svc, sess, wf)
+            elif n == 2:
+                _step2(svc, sess, wf)
+            else:
+                _step3(svc, sess, wf, rd)
+        if n == 2:
+            FP.scroll_if_requested("f8i_stepbox_t2")
 
 
-# ------------------------------------------------------------------ 1 · frames
-def _set_frame(wf, i):
-    _try(wf.set_frame, i, st.session_state.get(f"f8i_tv_fr{i}"))
-
-
-def _set_count(wf):
-    n = st.session_state.get("f8i_tv_nsets")
-    if n != wf.n_sets:
-        _try(wf.auto_select, n); st.session_state["f8i_tv_idx"] = 0
-
-
+# ------------------------------------------------------------------ 3.1 · frames (automatic)
 def _step1(svc, sess, wf):
-    ss = st.session_state
-    st.subheader("1 · Choose the frames", anchor=False)
-    st.caption("Suggested frames are spread across the videos. Check that every preview shows the wall end you will mark. You can change any frame number.")
-    last = wf.shortest() - 1
-    ss["f8i_tv_nsets"] = wf.n_sets
-    st.selectbox("Number of frame sets", list(range(TVW.MIN_SETS, TVW.MAX_SETS + 1)), key="f8i_tv_nsets", on_change=_set_count, args=(wf,),
-                 help="Changing this chooses new frames and discards any boundaries you marked.")
-    for i in range(wf.n_sets):
-        with st.container(border=True, key=f"f8i_tv_set{i}"):
-            ss[f"f8i_tv_fr{i}"] = int(wf.sets[i][TVW.SLOTS[0]]) if len({wf.sets[i][s] for s in TVW.SLOTS}) == 1 else ss.get(f"f8i_tv_fr{i}", 0)
-            c = st.columns([1, 3])
-            c[0].number_input(f"Frame set {i + 1} · frame number", min_value=0, max_value=last, step=1, key=f"f8i_tv_fr{i}", on_change=_set_frame, args=(wf, i))
-            if len({wf.sets[i][s] for s in TVW.SLOTS}) > 1:
-                c[1].caption("This set uses different frame numbers in different videos.")
-            with st.spinner("Preparing previews…"):
-                try:
-                    pv = wf.preview_set(i)
-                except RF.WorkflowError as e:
-                    st.error(str(e)); continue
-            cols = st.columns(3, gap="small")
-            for k, v in enumerate(TVW.VIEWPOINTS):
-                with cols[k]:
-                    for side in ("left", "right"):
-                        slot = f"p{v}_{side}"
-                        st.image(pv[slot]["path"], caption=f"Viewpoint {v} · {side} camera · frame {wf.sets[i][slot]}", width="stretch")
+    ss = st.session_state; err = ss.get("f8i_tv_auto", {}).get(id(wf))
+    if not wf.confirmed:
+        if err:
+            st.markdown(UT.line("bad", "The frames could not be selected automatically."))
+            st.markdown(f"**Reason:** {err}")
+            st.markdown(f"**What to do:** check that all {len(TVW.SLOTS)} videos are valid and recorded at the calibrated size, then try again.")
+            if st.button("Try again", key="f8i_tv_retry", type="primary"):
+                ss["f8i_tv_auto"].pop(id(wf), None); st.rerun()
+        return
+    st.markdown(UT.line("ok", f"{wf.n_sets} frame sets have been selected automatically, spread evenly through the recordings."))
+    FP.frame_metrics(wf.n_sets, len(TVW.SLOTS), sum(1 for i in range(wf.n_sets) for s in TVW.SLOTS if (i, s) in wf.full))
     for m in wf.duplicate_frames():
         st.markdown(UT.line("warn", m))
-    with st.expander("Use a different frame number for one video (advanced)"):
-        st.caption("Normally the same number is used in all six videos. Change one only if its left/right recordings are offset in time. The boundaries of that frame set are discarded.")
-        sel = st.selectbox("Frame set", list(range(1, wf.n_sets + 1)), key="f8i_tv_adv_set")
-        for s in TVW.SLOTS:
-            ss[f"f8i_tv_adv_{s}_{sel}"] = int(wf.sets[sel - 1][s])
-            st.number_input(RV.SLOT_INFO[s][2], min_value=0, max_value=wf.source(s).frame_count - 1, step=1, key=f"f8i_tv_adv_{s}_{sel}",
-                            on_change=lambda s=s, sel=sel: _try(wf.set_slot_frame, sel - 1, s, st.session_state.get(f"f8i_tv_adv_{s}_{sel}")))
-    if wf.confirmed:
-        st.markdown(UT.line("ok", "Frames confirmed and read at full quality. Changing a frame number asks you to confirm again."))
-    elif st.button("Confirm these frames", key="f8i_tv_confirm", type="primary"):
-        with st.spinner("Reading the six frames of every set at full quality…"):
-            _try(wf.extract_frames)
-        st.rerun()
+    if st.toggle("View Selected Frames", key="f8i_tv_frames_view"):
+        def previews(i):
+            pv = wf.preview_set(i)
+            return {(v, side): (pv[f"p{v}_{side}"], wf.sets[i][f"p{v}_{side}"]) for v in TVW.VIEWPOINTS for side in RF.SIDES}
+        FP.frame_set_previews("f8i_tv_pvset", wf.n_sets, len(TVW.VIEWPOINTS), previews)
 
 
-# ------------------------------------------------------------------ 2 · boundaries
+# ------------------------------------------------------------------ 3.2 · boundaries
 def _toolbar(views, vkey, full_wh, vs):
     def zoom(f): views[vkey] = f1.zoom_by(full_wh, vs, f)
     def pan(dx, dy): views[vkey] = f1.pan_by(full_wh, vs, dx, dy)
-    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", wrap=False, gap="xsmall", key="f8i_tv_toolbar"):
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", wrap=False, gap="xsmall", key="f8i_bd_toolbar"):     # the same compact toolbar style
         if vs.zoom > 1:
             for j, (lab, dx, dy, tip) in enumerate((("←", -0.25, 0, "Pan left"), ("→", 0.25, 0, "Pan right"), ("↑", 0, -0.25, "Pan up"), ("↓", 0, 0.25, "Pan down"))):
                 st.button(lab, key=f"f8i_tv_pn{j}", on_click=pan, args=(dx, dy), help=tip)
@@ -148,16 +158,48 @@ def _toolbar(views, vkey, full_wh, vs):
 
 
 def _walk(wf):
-    return [(i, n) for i in range(wf.n_sets) for n in TVW.LINE_NAMES]
+    return [(i, n) for i in range(wf.n_sets) for n in wf.task_lines]
+
+
+def _apply(wf, i, line, action):
+    """Apply a precision-panel action to the ONE stored line (original full-resolution, distorted pixels), with the workflow's own validation."""
+    if action[0] == "add":
+        return wf.click(i, line, action[1], action[2])
+    return wf.move_point(i, line, action[1], action[2], action[3])
+
+
+def _resolved(wf, walk) -> bool:
+    return all(wf.line_status(i, n) in RESOLVED for i, n in walk)
+
+
+def _advance(wf, walk, idx):
+    """After a boundary was accepted or marked as not visible: the next one; after the last one (or a single correction from 3.3) move to Section 3.3."""
+    ss = st.session_state
+    single = ss.pop("f8i_tv_return", None) == walk[idx]
+    if _resolved(wf, walk) and (single or idx == len(walk) - 1):
+        ss.pop("f8i_tv_editing", None)
+        if wf.readiness()["ready"]:
+            FP.request_scroll("f8i_stepbox_t3")
+    elif idx < len(walk) - 1:
+        ss["f8i_tv_idx"] = idx + 1
+    else:
+        ss["f8i_tv_idx"] = next(k for k, (i, n) in enumerate(walk) if wf.line_status(i, n) not in RESOLVED)
 
 
 def _step2(svc, sess, wf):
     ss = st.session_state
-    st.subheader("2 · Mark the wall boundaries", anchor=False)
     walk = _walk(wf); total = len(walk); idx = min(max(int(ss.get("f8i_tv_idx", 0)), 0), total - 1); ss["f8i_tv_idx"] = idx
-    i, line = walk[idx]; v, cam, ori, req, bd, role = TVW.LINE_INFO[line]; slot = TVW.slot_of(line)
-    st.markdown(f"**{idx + 1} of {total}** · Frame set {i + 1} · {TVW.label(line)}" + ("" if req else " · optional"))
-    st.caption(GUIDE[ori] + (f" This is the corner at {END_TEXT[v]}." if ori == "vertical" else ""))
+    if _resolved(wf, walk) and wf.readiness()["ready"] and not ss.get("f8i_tv_editing"):
+        n_ok = accepted_count(wf)[0]
+        st.markdown(UT.line("ok" if n_ok == total else "warn", f"{n_ok} of {total} required boundaries accepted. Review them in Section 3.3."))
+        if st.button("Change a Boundary", key="f8i_tv_reopen"):
+            ss["f8i_tv_editing"] = True; ss["f8i_tv_idx"] = 0; ss.pop("f8i_tv_return", None); st.rerun()
+        return
+    i, line = walk[idx]; v, cam, ori = TVW.LINE_INFO[line][:3]; slot = TVW.slot_of(line); kind = KIND[ori]
+    done = accepted_count(wf)[0]; hidden = sum(wf.line_status(j, n) == "unavailable" for j, n in walk)
+    st.progress(done / total, text=f"{done} of {total} boundaries accepted" + (f" · {hidden} marked as not visible" if hidden else ""))
+    extra = END_TEXT.get(v) if ori == "vertical" else HEIGHT_NOTE
+    FP.boundary_head(idx + 1, total, f"Frame Set {i + 1} · Viewpoint {v} · {cam.title()} Camera · {FP.KIND_NAME[kind]}", kind, extra=extra)
     state = wf.state(i, line); status = wf.line_status(i, line)
     W, H = (int(x) for x in wf.cal.image_size)
     try:
@@ -165,76 +207,86 @@ def _step2(svc, sess, wf):
     except RF.WorkflowError as e:
         st.error(str(e)); return
     views = ss.setdefault("f8i_tv_view", {}); vkey = (i, slot, wf.full[(i, slot)]["fingerprint"]); vs = views.get(vkey, f1.ViewState())
-    view = f1.make_view((W, H), vs, max_wh=(836, 900))
-    _toolbar(views, vkey, (W, H), vs)
-    img = f1.render_view(gray, view, state.points, manual_pts=state.points if len(state.points) == 2 else None)
+    sfx = WL.suffix(sess)
     if state.unavailable:
-        st.image(img, width="stretch"); st.markdown(UT.line("warn", "Marked as not visible in this frame." + (" This frame set cannot be used for the length." if req else "")))
-        click = None
+        PA.message("Marked as Not Visible", f"Frame Set {i + 1} will not be used for the measurement.")
     else:
-        click = streamlit_image_coordinates(Image.fromarray(img), key=f"f8i_tv_img_{i}_{line}_{state.revision}_{vs.zoom}_{vs.cx}_{vs.cy}{WL.suffix(sess)}", width="stretch", cursor="crosshair", png_compression_level=1)
-    lc = ss.setdefault("f8i_tv_last", {}); ck = (i, line)
-    if click and lc.get(ck) != (click.get("unix_time"), state.revision):
-        lc[ck] = (click.get("unix_time"), state.revision + 1)
-        x, y = view.click_to_full(click); _try(wf.click, i, line, x, y); st.rerun()
-    st.caption("Click the first point, then the second point. Zoom in with + for precision; the points are stored on the full-quality frame.")
-    if len(state.points) == 1:
-        st.caption("Now click the second point.")
-    if status == "marked":
-        st.markdown(UT.line("ok", "Line marked."))
-    b = st.columns(4)
-    if b[0].button("Undo last point", key=f"f8i_tv_undo_{idx}", disabled=not state.points, width="stretch"):
-        wf.undo(i, line); st.rerun()
-    if b[1].button("Reset line", key=f"f8i_tv_reset_{idx}", disabled=not (state.points or state.unavailable), width="stretch"):
+        PA.message(*PA.MESSAGES[len(state.points)])
+    action = PA.panel((sfx, "tv", i, line), f"tv_{i}_{line}{sfx}", gray, (W, H), vs, state.points, state.revision, editable=not state.unavailable,
+                      manual=len(state.points) == 2, toolbar=lambda: _toolbar(views, vkey, (W, H), vs))
+    if action is not None:
+        _try(_apply, wf, i, line, action); st.rerun()
+    PA.legend(red=len(state.points) == 2)
+    if ss.get("f8i_tv_msg"):
+        st.warning(ss.pop("f8i_tv_msg"))
+    complete = len(state.points) == 2
+    problem = wf.point_problem(i, line) if complete else None
+    if problem:
+        st.error(problem)
+    elif status == "marked":
+        st.markdown(UT.line("ok", "This boundary is accepted."))
+    nav = st.columns(3)                                # one row, in the same place for every boundary
+    if nav[0].button(FP.PREVIOUS, key="f8i_tv_back", disabled=idx == 0, width="stretch"):
+        ss["f8i_tv_idx"] = idx - 1; ss["f8i_tv_editing"] = True; ss.pop("f8i_tv_return", None); st.rerun()
+    if nav[1].button(FP.RESET, key=f"f8i_tv_reset_{idx}", disabled=not state.points, width="stretch", help="Discards the two points of this boundary only."):
         wf.reset(i, line); st.rerun()
-    if state.unavailable:
-        if b[2].button("It is visible after all", key=f"f8i_tv_vis_{idx}", width="stretch"):
-            wf.set_unavailable(i, line, False); st.rerun()
-    elif b[2].button("Not visible in this frame", key=f"f8i_tv_na_{idx}", width="stretch", help="Use this for a boundary that is hidden or outside the picture."):
-        wf.set_unavailable(i, line, True); st.rerun()
-    if i > 0 and b[3].button("Copy from frame set 1", key=f"f8i_tv_copy_{idx}", disabled=wf.line_status(0, line) != "marked", width="stretch",
-                             help="Start from the line you marked in frame set 1. Check it: the cameras may have moved between the frames."):
-        _try(wf.copy_points, 0, i, line); st.rerun()
-    nav = st.columns(2)
-    if nav[0].button("Back", key="f8i_tv_back", disabled=idx == 0, width="stretch"):
-        ss["f8i_tv_idx"] = idx - 1; st.rerun()
-    done = status in ("marked", "unavailable")
-    if nav[1].button("Next", key="f8i_tv_next", type="primary", disabled=idx == total - 1 or not done, width="stretch"):
-        ss["f8i_tv_idx"] = idx + 1; st.rerun()
-    with st.expander("Technical Details"):
-        st.markdown(f"Frame set {i + 1} · `{slot}` frame {wf.sets[i][slot]} · {ori} · points (original {W}×{H} pixels): " + (", ".join(f"({p[0]:.0f}, {p[1]:.0f})" for p in state.points) or "none"))
-        if v == 2:
-            st.caption("The middle viewpoint's ceiling line is stored but not used by the reconstruction (it has not been validated as a geometric constraint).")
+    if nav[2].button(FP.ACCEPT, key="f8i_tv_accept", type="primary", disabled=not complete or problem is not None, width="stretch"):
+        try:
+            wf.accept(i, line)
+        except RF.WorkflowError as e:
+            _flash(str(e))
+        else:
+            _advance(wf, walk, idx)
+        st.rerun()
+    with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", key="f8i_tv_secondary"):
+        if i > 0:
+            if st.button(COPY, key=f"f8i_tv_copy_{idx}", disabled=wf.line_status(0, line) != "marked",
+                         help="Copies the two accepted points of this boundary from frame set 1. Check and refine them on this frame, then accept them."):
+                _try(wf.copy_points, 0, i, line); st.rerun()
+        if state.unavailable:
+            if st.button("Mark It as Visible", key=f"f8i_tv_vis_{idx}"):
+                wf.set_unavailable(i, line, False); st.rerun()
+            if st.button("Next Boundary", key=f"f8i_tv_next_{idx}", disabled=idx == total - 1):
+                ss["f8i_tv_idx"] = idx + 1; st.rerun()
+        elif st.button(NOT_VISIBLE, key=f"f8i_tv_na_{idx}", type="tertiary", help="For a boundary that is hidden or outside the picture. This frame set will not be used."):
+            wf.set_unavailable(i, line, True)
+            _flash(f"Frame Set {i + 1} will not be used: a required boundary is marked as not visible.")
+            _advance(wf, walk, idx)
+            st.rerun()
 
 
-# ------------------------------------------------------------------ 3 · review
-def _jump(idx):
-    st.session_state["f8i_tv_idx"] = idx
+# ------------------------------------------------------------------ 3.3 · review
+def _jump(idx, target=None):
+    ss = st.session_state
+    ss["f8i_tv_idx"] = idx; ss["f8i_tv_editing"] = True
+    if target is None:
+        ss.pop("f8i_tv_return", None)
+    else:
+        ss["f8i_tv_return"] = target                   # accepting that boundary returns here
+    FP.request_scroll("f8i_stepbox_t2")
 
 
-def _step3(svc, sess, wf):
-    st.subheader("3 · Review and continue", anchor=False)
-    rd = wf.readiness()
+def _step3(svc, sess, wf, rd):
+    walk = _walk(wf); done, total = accepted_count(wf); ready = len(rd["usable_sets"])
+    FP.review_metrics(done, total, ready, wf.n_sets)
     for i in range(wf.n_sets):
-        usable = i in rd["usable_sets"]
-        st.markdown(UT.line("ok" if usable else "warn", f"**Frame set {i + 1}** · " + ("usable" if usable else "cannot be used yet")))
-        with st.expander(f"Frame set {i + 1} boundaries"):
-            for n in TVW.LINE_NAMES:
-                s = wf.line_status(i, n)
-                c = st.columns([5, 2])
-                c[0].markdown(UT.line(STATUS_ICON[s], f"{TVW.label(n)} — {STATUS_TEXT[s]}" + ("" if TVW.LINE_INFO[n][3] else " (optional)")))
-                c[1].button("Change", key=f"f8i_tv_chg_{i}_{n}", on_click=_jump, args=(i * len(TVW.LINE_NAMES) + TVW.LINE_NAMES.index(n),))
+        open_lines = [n for n in wf.task_lines if wf.line_status(i, n) != "marked"]
+        k = len(wf.task_lines)
+        status = f"Incomplete: {k - len(open_lines)} of {k} boundaries accepted" if open_lines else "Ready for Measurement"
+        with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"f8i_tvset_{i}"):
+            st.markdown(UT.line("warn" if open_lines else "ok", f"**Frame Set {i + 1}** · {status}"))
+            st.button("Review Boundaries", key=f"f8i_tv_review_{i}", on_click=_jump, args=(walk.index((i, wf.task_lines[0])),))
+        for n in open_lines:
+            with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"f8i_tvline_{i}_{n}"):
+                v, cam, ori = TVW.LINE_INFO[n][:3]; s = wf.line_status(i, n)
+                why = wf.point_problem(i, n) if s in ("pending", "stale") else None          # what has to be corrected, from the workflow's own acceptance check
+                st.markdown("&nbsp;&nbsp;&nbsp;" + UT.line(STATUS_ICON[s], f"Viewpoint {v} · {cam.title()} Camera · {FP.KIND_NAME[KIND[ori]]}: {STATUS_TEXT[s]}" + (f". {why}" if why else "")))
+                st.button("Review", key=f"f8i_tv_chg_{i}_{n}", on_click=_jump, args=(walk.index((i, n)), (i, n)))
+    for m in wf.duplicate_frames():
+        st.markdown(UT.line("warn", m))
     for m in rd["missing"]:
         st.markdown(UT.line("todo", m))
-    for m in rd["notes"]:
-        st.markdown(UT.line("warn", m))
-    if rd["ready"]:
-        st.success(f"{len(rd['usable_sets'])} of {wf.n_sets} frame sets are complete." + (" The others are excluded and will be reported." if len(rd["usable_sets"]) < wf.n_sets else ""))
-    st.button("Continue to Room Measurement", key="f8i_tv_continue", type="primary", disabled=not rd["ready"], on_click=_continue, args=(svc, sess))
-
-
-def _continue(svc, sess):
-    try:
-        svc.go_measure(sess)
-    except S.ServiceError as e:
-        st.session_state["f8i_msg"] = str(e)
+    if rd["ready"] and ready < wf.n_sets:
+        st.info(partial_notice(ready, wf.n_sets))
+    MP.calculate_button(svc, sess, rd["ready"], "f8i_tv_continue")
+    FP.scroll_if_requested("f8i_stepbox_t3")

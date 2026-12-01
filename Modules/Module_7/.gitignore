@@ -7,10 +7,10 @@ room_measurement_question_3/data/room_measurement/wall_b_three_viewpoints/
 # Everything else in the recordings folder is private as well (loose files, new subfolders, hand-made annotation backups).
 room_measurement_question_3/data/room_measurement/
 
-# Retained validation evidence and regression fixtures (frames cut from the private recordings, annotation fixture, F2 and E2 evidence): local only.
+# Retained validation evidence and regression fixtures (frames cut from the private recordings and annotation fixtures): local only.
 # Deliberately NOT /room_measurement_question_3/outputs/room_measurement/ as a whole: its display/ and videos/ folders and result files are published.
 /room_measurement_question_3/outputs/stage_*/
 /room_measurement_question_3/outputs/room_measurement/stage_e2_visitor_backend/
 
-# The Stage F2 evidence runner (it reads the private recordings' frames and writes the ignored evidence above): local only.
+# The boundary-detection evidence runner (it reads frames of the private recordings and writes the ignored evidence above): local only.
 /room_measurement_question_3/run_stage_*.py

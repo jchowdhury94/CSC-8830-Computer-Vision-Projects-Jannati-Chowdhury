@@ -1,4 +1,4 @@
-"""Phase 2B Stage D: visitor wall-boundary annotation backend (room_measurement/visitor_annotations.py).
+"""Visitor wall-boundary annotation backend (room_measurement/visitor_annotations.py).
 Synthetic images only (an analytic scene rendered through a known lens-distortion model); no real video is decoded here."""
 import ast
 import copy
@@ -51,7 +51,7 @@ def ctx(frame=None, D=D0):
 
 
 def full_set(D=D0, shift=0.0):
-    """Annotations for the six required Phase 1 lines (+ceilS omitted); undistorted clicks on the true edges."""
+    """Annotations for the six required original-estimator lines (+ceilS omitted); undistorted clicks on the true edges."""
     return [ann("AL_corner", ((EDGE_X + shift, 150), (EDGE_X + shift, 270))), ann("PL_corner", ((EDGE_X + shift, 150), (EDGE_X + shift, 270))), ann("PL_ceilF", ((60, CEIL_Y + shift), (340, CEIL_Y + shift))),
             ann("AR_corner", ((EDGE_X + shift, 150), (EDGE_X + shift, 270))), ann("PR_corner", ((EDGE_X + shift, 150), (EDGE_X + shift, 270))), ann("PR_ceilF", ((60, CEIL_Y + shift), (340, CEIL_Y + shift)))]
 
@@ -227,8 +227,8 @@ class AnnotationSets(unittest.TestCase):
         s = V.process_annotation_set(full_set(), frames4(), cal(), set_index=0, expected_frame_indices=dict(AL=7, PL=7, AR=7, PR=7))
         self.assertEqual(s.status, Status.PASS, s.issues); self.assertTrue(s.downstream_use_permitted); lines = s.lines_for_measurement()
         self.assertEqual(set(lines), set(V.REQUIRED_LINES)); self.assertTrue(s.completeness["complete_for_variant0"]); self.assertFalse(s.completeness["complete_all_phase1_lines"])
-        for ln in lines.values(): self.assertTrue(all(k in ln for k in ("kind", "a", "b", "n", "N", "rms", "span", "pts")))      # Phase 1 fitted-line format
-        for v, (cl, cp, ce, _) in M.VIEW_LINES.items():                                    # the unchanged Phase 1 line algebra accepts them
+        for ln in lines.values(): self.assertTrue(all(k in ln for k in ("kind", "a", "b", "n", "N", "rms", "span", "pts")))      # original-estimator fitted-line format
+        for v, (cl, cp, ce, _) in M.VIEW_LINES.items():                                    # the unchanged original-estimator line algebra accepts them
             self.assertTrue(np.isfinite(G.line_intersection(lines[cp], lines[ce])).all()); self.assertTrue(np.isfinite(G.line_to_h(lines[cl])).all())
         self.assertEqual(s.stereo_consistency["V1"]["status"], "NOT_EVALUATED")             # no pose supplied: never PASS
 

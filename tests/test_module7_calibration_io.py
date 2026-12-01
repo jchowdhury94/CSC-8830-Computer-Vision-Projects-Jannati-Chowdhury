@@ -1,4 +1,4 @@
-"""Phase 2 tests: exporting a visitor calibration to NPZ and loading it back safely (stereo_measure/calibration_io.py)."""
+"""Exporting a visitor calibration to NPZ and loading it back safely (stereo_measure/calibration_io.py)."""
 import hashlib
 import io
 import json
@@ -19,10 +19,12 @@ import test_module7_user_calibration as base  # noqa: E402  (synthetic rigs; onl
 from stereo_measure import calibration_io as cio  # noqa: E402
 from stereo_measure import load_model_b, measure_pair  # noqa: E402
 from stereo_measure import user_calibration as uc  # noqa: E402
-from stereo_measure.config import CALIB_PHOTO_DIR, NOTEBOOK_PAIR_IDS, PATTERN, SQUARE_MM  # noqa: E402
+from stereo_measure.config import CALIB_PHOTO_DIR, MODEL_B_NPZ, NOTEBOOK_PAIR_IDS, PATTERN, SQUARE_MM  # noqa: E402
 from stereo_measure.live import measure_points  # noqa: E402
 
 FIXED_TIME = "2026-10-28T12:00:00+00:00"
+STANDARD_FIELDS = {"K_left", "D_left", "K_right", "D_right", "R", "T", "E", "F", "rms", "baseline_mm", "rms_left", "rms_right",
+                   "image_size", "flags", "pairs"}
 CORNERS = [0, 7, 47, 40]          # TL, TR, BR, BL of an 8 x 6 inner-corner grid (row-major)
 EXECUTED = {"flag": False}
 
@@ -47,6 +49,23 @@ def pack(fields, compressed=False):
     buf = io.BytesIO()
     (np.savez_compressed if compressed else np.savez)(buf, **fields)
     return buf.getvalue()
+
+
+def legacy_fields(data):
+    """A file in the earlier visitor download layout (format version 1), rebuilt from a standard file. The app no longer writes it."""
+    f = fields_of(data)
+    n = len(f["pairs"])
+    names = {tag: cio.MODEL_FOR_FLAGS[int(f.get(key, f["flags"]))] for tag, key in (("left", "flags"), ("right", "flags_right"))}
+    out = {k: f[k] for k in ("K_left", "K_right", "R", "baseline_mm", "rms_left", "rms_right")}
+    out.update(format_version=np.array(1), kind=np.array("stereo_calibration"), D_left=f["D_left"].ravel(),
+               D_right=f["D_right"].ravel(), T=f["T"].ravel(), rms_stereo=f["rms"], pair_ids=f["pairs"], pairs_valid=np.array(n),
+               pairs_uploaded=f.get("pairs_uploaded", np.array(n)), image_size_left=f["image_size"],
+               image_size_right=f.get("image_size_right", f["image_size"]),
+               distortion_model_left=np.array(names["left"]), distortion_model_right=np.array(names["right"]))
+    for key in ("pattern", "square_mm", "epipolar_px", "rectification_px", "board_square_scale", "board_distance_mm", "cv_models",
+                "cv_rms_left", "cv_rms_right", "warnings_json", "camera_json", "created_utc", "software"):
+        out[key] = f[key]
+    return out
 
 
 class Base(unittest.TestCase):
@@ -158,13 +177,14 @@ class RoundTripTests(Base):
 
     def test_file_contents(self):
         self.assertLess(len(self.data), 20_000)
-        self.assertEqual(set(self.fields), set(cio.SPEC))
+        self.assertEqual(set(cio.SPEC), STANDARD_FIELDS)
+        self.assertLessEqual(STANDARD_FIELDS, set(self.fields))
+        self.assertLessEqual(set(self.fields) - STANDARD_FIELDS, set(cio.OPTIONAL_SPEC))
         with zipfile.ZipFile(io.BytesIO(self.data)) as z:
             self.assertTrue(all(n.endswith(".npy") for n in z.namelist()))
-        self.assertFalse({"E", "F", "thumbnail", "image", "photo"} & set(self.fields))        # derived data and photos are never stored
+        self.assertFalse({"thumbnail", "image", "photo"} & set(self.fields))                  # photos are never stored
         self.assertTrue(all(v.dtype.kind in "fiuU" for v in self.fields.values()))               # no object arrays
-        self.assertEqual(int(self.fields["format_version"]), cio.FORMAT_VERSION)
-        self.assertEqual(str(self.fields["kind"]), cio.KIND)
+        self.assertFalse({"format_version", "kind"} & set(self.fields))                       # the earlier layout is not written
         self.assertEqual(self.data, cio.export_calibration(self.cal, pairs_uploaded=16, created=FIXED_TIME,
                                                            camera_info={"left": {"model": "Left cam", "focal_length_mm": 5.96},
                                                                         "right": {"model": "Right cam", "focal_length_mm": None}}))
@@ -173,7 +193,7 @@ class RoundTripTests(Base):
         bad = dict(self.cal, valid=False, errors=["x"])
         with self.assertRaises(ValueError):
             cio.export_calibration(bad)
-        incomplete = {k: v for k, v in self.cal.items() if k != "metrics"}
+        incomplete = {k: v for k, v in self.cal.items() if k != "E"}
         with self.assertRaises(ValueError):
             cio.export_calibration(incomplete)
         broken = dict(self.cal, R=np.eye(3) * 1.5)                                 # exporter refuses what the loader would refuse
@@ -186,25 +206,25 @@ class RoundTripTests(Base):
 
 
 class DerivedGeometryTests(Base):
-    def test_essential_and_fundamental_are_recomputed_and_consistent(self):
+    def test_essential_and_fundamental_are_preserved_and_consistent(self):
         m = cio.load_calibration(self.data)
-        unit = lambda a: a / np.linalg.norm(a)
-        for key in ("E", "F"):
-            a, b = unit(m[key]), unit(self.cal[key])
-            self.assertLess(min(np.abs(a - b).max(), np.abs(a + b).max()), 5e-5, key)      # same matrix up to scale and sign
-        # the recomputed F satisfies the epipolar constraint on the calibration corners themselves
+        np.testing.assert_array_equal(m["E"], self.cal["E"])
+        np.testing.assert_array_equal(m["F"], self.cal["F"])
         epi = np.concatenate([uc._epipolar_px(m["F"], m["K1"], m["D1"], m["K2"], m["D2"], l, r) for l, r in zip(self.left, self.right)])
         self.assertLess(np.median(epi), 1.0)
-        # E on normalised coordinates
-        n1 = cv2.undistortPoints(self.left[0].reshape(-1, 1, 2), m["K1"], m["D1"]).reshape(-1, 2)
-        n2 = cv2.undistortPoints(self.right[0].reshape(-1, 1, 2), m["K2"], m["D2"]).reshape(-1, 2)
-        resid = np.abs(np.einsum("ij,jk,ik->i", np.c_[n2, np.ones(len(n2))], m["E"], np.c_[n1, np.ones(len(n1))]))
-        self.assertLess(np.median(resid) / np.linalg.norm(m["E"]), 1e-3)
+
+    def test_inconsistent_essential_or_fundamental_is_rejected(self):
+        E, F = self.fields["E"], self.fields["F"]
+        shift = np.zeros((3, 3))
+        shift[0, 0] = 1.0
+        for bad in (E * 2, -E, np.zeros((3, 3)), E + shift * np.abs(E).max() * 1e-3, np.eye(3)):
+            self.assertRejected(self.mutated(E=bad), "essential matrix")
+        for bad in (np.zeros((3, 3)), F.T, np.eye(3), F + shift * 1e-6):
+            self.assertRejected(self.mutated(F=bad), "fundamental matrix")
+        cio.load_calibration(self.mutated(F=F * 7.0))                                       # F is only defined up to scale
 
     def test_stored_baseline_cannot_override_translation(self):
         self.assertRejected(self.mutated(baseline_mm=self.fields["baseline_mm"] * 1.5), "disagrees")
-        m = cio.load_calibration(self.data)
-        self.assertEqual(m["baseline_mm"], float(np.linalg.norm(self.fields["T"])))        # derived from T, not trusted from the file
 
 
 class MeasurementCompatibilityTests(Base):
@@ -236,6 +256,140 @@ class MeasurementCompatibilityTests(Base):
         self.assertNotEqual(loaded["baseline_mm"], load_model_b()["baseline_mm"])
 
 
+class OriginalModelBFileTests(unittest.TestCase):
+    """The unchanged experimental file is an ordinary standard-format file for the visitor loader."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.raw = MODEL_B_NPZ.read_bytes()
+        cls.model = cio.load_calibration(cls.raw)
+        cls.original = load_model_b()
+        cls.ref = json.loads((MODULE / "object_measurement_question_1" / "reference" / "expected_model_b_results.json").read_text())
+
+    def test_every_parameter_is_preserved_exactly(self):
+        for key in ("K1", "D1", "K2", "D2", "R", "T", "E", "F"):
+            np.testing.assert_array_equal(self.model[key], self.original[key], err_msg=key)
+        for key in ("stereo_rms", "rms_left", "rms_right", "baseline_mm", "image_size", "flags", "pairs"):
+            self.assertEqual(self.model[key], self.original[key], key)
+        self.assertEqual((self.model["image_size_left"], self.model["image_size_right"]), ((4284, 5712), (4284, 5712)))
+        self.assertAlmostEqual(self.model["baseline_mm"], 226.09, places=2)
+        self.assertEqual((self.model["distortion_left"], self.model["distortion_right"]), ("radial2", "radial2"))
+        self.assertEqual(hashlib.sha256(self.raw).hexdigest(), self.ref["model_b_npz_sha256"])
+
+    def test_nothing_unrecorded_is_filled_in(self):
+        for key in ("pattern", "square_mm", "pairs_uploaded", "created_utc", "software"):
+            self.assertNotIn(key, self.model)
+        self.assertIsNone(self.model["warnings"])
+        self.assertIsNone(self.model["metrics"]["epipolar_px"])
+        self.assertEqual((self.model["camera"], self.model["board"], self.model["load_warnings"]), ({}, {}, []))
+
+    def test_reexport_has_exactly_the_original_fields_and_values(self):
+        again, original = fields_of(cio.export_calibration(self.model)), fields_of(self.raw)
+        self.assertEqual(set(again), set(original))
+        for key, a in original.items():
+            self.assertEqual((again[key].dtype, again[key].shape), (a.dtype, a.shape), key)
+            np.testing.assert_array_equal(again[key], a, err_msg=key)
+
+    def test_notebook_measurements_reproduce_the_saved_results(self):
+        for pair in NOTEBOOK_PAIR_IDS:
+            ref = measure_pair(self.original, pair)
+            result = measure_points(self.model, ref["left_px"], ref["right_px"])
+            saved = self.ref["pairs"][str(pair)]
+            self.assertEqual(result["errors"], [])
+            for got, want in (("mean_Z_depth_mm", "mean_Z_mm"), ("width_mm", "width_mm"), ("height_mm", "height_mm")):
+                self.assertAlmostEqual(result["summary"][got], saved[want], delta=saved["tolerance_mm"], msg=f"pair {pair} {got}")
+                self.assertEqual(result["summary"][got], ref["summary"][got])
+
+
+class StandardLayoutTests(Base):
+    def test_matching_cameras_need_no_extra_geometry_fields(self):
+        left, right, _ = base.sample_views(base.make_rig(), 10, seed=22, size_l=(4000, 3000), size_r=(4000, 3000))
+        cal = uc.calibrate_stereo(left, right, base.PATTERN_T, base.SQ, (4000, 3000), (4000, 3000), distortion="radial2")
+        f = fields_of(cio.export_calibration(cal))
+        original = fields_of(MODEL_B_NPZ.read_bytes())
+        self.assertEqual(set(f) & {"image_size_right", "flags_right"}, set())
+        self.assertLessEqual(set(original), set(f))
+        for key, a in original.items():
+            self.assertEqual(f[key].dtype, a.dtype, key)
+            if key != "pairs":                                      # its length is the visitor's own number of pairs
+                self.assertEqual(f[key].shape, a.shape, key)
+        self.assertEqual(int(f["flags"]), int(original["flags"]))
+
+    def test_different_cameras_add_only_the_needed_field(self):
+        self.assertEqual(self.fields["image_size"].tolist(), list(base.LEFT_SIZE))
+        self.assertEqual(self.fields["image_size_right"].tolist(), list(base.RIGHT_SIZE))
+        left, right, _ = base.sample_views(base.make_rig(), 10, seed=22, size_l=(4000, 3000), size_r=(4000, 3000))
+        cal = uc.calibrate_stereo(left, right, base.PATTERN_T, base.SQ, (4000, 3000), (4000, 3000), distortion="radial2")
+        mixed = dict(cal, distortion_right="radial3")               # k3 = 0 is a valid radial3 coefficient set
+        f = fields_of(cio.export_calibration(mixed))
+        self.assertEqual((int(f["flags"]), int(f["flags_right"])), (136, 8))
+        self.assertNotIn("image_size_right", f)
+        m = cio.load_calibration(pack(f))
+        self.assertEqual((m["distortion_left"], m["distortion_right"]), ("radial2", "radial3"))
+
+    def test_the_fifteen_original_fields_are_enough(self):
+        left, right, _ = base.sample_views(base.make_rig(), 10, seed=22, size_l=(4000, 3000), size_r=(4000, 3000))
+        cal = uc.calibrate_stereo(left, right, base.PATTERN_T, base.SQ, (4000, 3000), (4000, 3000), distortion="full")
+        full = fields_of(cio.export_calibration(cal))
+        m = cio.load_calibration(pack({k: full[k] for k in STANDARD_FIELDS}))
+        for key in ("K1", "D1", "K2", "D2", "R", "T", "E", "F"):
+            np.testing.assert_array_equal(m[key], cal[key])
+
+
+class LegacyFileTests(Base):
+    """Files downloaded before the standard layout was adopted."""
+
+    def legacy(self, **changes):
+        f = legacy_fields(self.data)
+        for k, v in changes.items():
+            if v is None:
+                f.pop(k, None)
+            else:
+                f[k] = np.asarray(v)
+        return pack(f)
+
+    def test_loads_with_the_same_geometry(self):
+        m, now = cio.load_calibration(self.legacy()), cio.load_calibration(self.data)
+        for key in ("K1", "D1", "K2", "D2", "R", "T"):
+            np.testing.assert_array_equal(m[key], now[key])
+        for key in ("E", "F"):
+            a, b = m[key] / np.linalg.norm(m[key]), now[key] / np.linalg.norm(now[key])
+            self.assertLess(min(np.abs(a - b).max(), np.abs(a + b).max()), 5e-5, key)
+        for key in ("baseline_mm", "stereo_rms", "image_size_left", "image_size_right", "pairs", "pairs_uploaded", "pattern",
+                    "square_mm", "distortion_left", "distortion_right", "distortion_cv", "metrics", "board", "camera", "warnings"):
+            self.assertEqual(m[key], now[key], key)
+
+    def test_reexport_converts_to_the_standard_layout(self):
+        m = cio.load_calibration(self.legacy())
+        f = fields_of(cio.export_calibration(m, camera_info=m["camera"]))
+        self.assertEqual(set(f), set(self.fields))
+
+    def test_every_legacy_field_is_required(self):
+        for key in cio.LEGACY_SPEC:
+            with self.subTest(key):
+                self.assertRejected(self.legacy(**{key: None}), None if key in ("format_version", "kind") else key)
+
+    def test_unknown_field_and_mixed_layouts(self):
+        self.assertRejected(self.legacy(extra=np.zeros(2)), "unknown field")
+        self.assertRejected(self.legacy(E=self.fields["E"]), "unknown field")
+        self.assertRejected(self.mutated(kind=np.array("stereo_calibration")), "unknown field")     # a standard file cannot pose as legacy
+
+    def test_invalid_legacy_values(self):
+        for value in (np.array(2), np.array(0), np.array(-1), np.array(99)):
+            self.assertRejected(self.legacy(format_version=value), "version")
+        self.assertRejected(self.legacy(format_version=np.array(1.0)), "format_version")
+        self.assertRejected(self.legacy(kind=np.array("camera_calibration")), "not a stereo calibration")
+        self.assertRejected(self.legacy(distortion_model_left=np.array("fisheye")), "unsupported")
+        self.assertRejected(self.legacy(pairs_valid=np.array(0)), "pair counts")
+        self.assertRejected(self.legacy(pairs_uploaded=np.array(3)), "pair counts")
+        self.assertRejected(self.legacy(T=np.zeros(3), baseline_mm=0.0), "baseline")
+        self.assertRejected(self.legacy(baseline_mm=np.array(1.0)), "disagrees")
+        self.assertRejected(self.legacy(R=np.eye(3) * 2), "rotation")
+        self.assertRejected(self.legacy(K_left=np.zeros((3, 3))))
+        self.assertRejected(self.legacy(T=np.ones((3, 1))), "'T'")
+        self.assertRejected(self.legacy(rms_stereo=np.array(np.nan)), "nan or infinite")
+
+
 class RejectionTests(Base):
     def test_every_required_field(self):
         for key in cio.SPEC:
@@ -246,23 +400,27 @@ class RejectionTests(Base):
         self.assertRejected(self.mutated(extra=np.zeros(2)), "unknown field")
 
     def test_wrong_shapes(self):
-        cases = dict(K_left=np.eye(3)[:2], K_right=np.eye(2), D_left=np.zeros(4), D_right=np.zeros((1, 5)), R=np.eye(4)[:3],
-                     T=np.ones(2), image_size_left=np.array([4000, 3000, 1]), image_size_right=np.array([[4000, 3000]]),
-                     pattern=np.array([8, 6, 1]), board_distance_mm=np.array([1.0, 2.0, 3.0]), epipolar_px=np.zeros(2),
-                     pair_ids=np.ones((2, 7), np.int64), square_mm=np.array([20.0]), format_version=np.array([1]))
+        cases = dict(K_left=np.eye(3)[:2], K_right=np.eye(2), D_left=np.zeros(5), D_right=np.zeros((1, 4)), R=np.eye(4)[:3],
+                     T=np.ones(3), E=np.eye(2), F=np.zeros(9), image_size=np.array([4000, 3000, 1]),
+                     image_size_right=np.array([[4000, 3000]]), pattern=np.array([8, 6, 1]), board_distance_mm=np.array([1.0, 2.0, 3.0]),
+                     epipolar_px=np.zeros(2), pairs=np.ones((2, 7), np.int64), square_mm=np.array([20.0]), flags=np.array([136]))
         for key, value in cases.items():
             with self.subTest(key):
                 self.assertRejected(self.mutated(**{key: value}), key)
 
     def test_wrong_dtypes(self):
         for key, value in (("K_left", self.fields["K_left"].astype(np.float32).astype(str)), ("R", self.fields["R"].astype(np.int64)),
-                           ("image_size_left", np.array([4000.0, 3000.0])), ("pattern", np.array([8.0, 6.0])),
-                           ("pairs_valid", np.array(14.0)), ("kind", np.array(5)), ("rms_left", np.array(1))):
+                           ("image_size", np.array([4000.0, 3000.0])), ("pattern", np.array([8.0, 6.0])),
+                           ("flags", np.array(136.0)), ("pairs", np.arange(1.0, 15.0)), ("rms_left", np.array(1))):
             with self.subTest(key):
                 self.assertRejected(self.mutated(**{key: value}), key)
 
+    def test_partial_optional_groups(self):
+        self.assertRejected(self.mutated(square_mm=None), "square_mm")
+        self.assertRejected(self.mutated(cv_rms_left=None), "cv_rms_left")
+
     def test_nan_and_infinity(self):
-        for key in ("K_left", "K_right", "D_left", "D_right", "R", "T", "rms_left", "rms_right", "rms_stereo", "baseline_mm",
+        for key in ("K_left", "K_right", "D_left", "D_right", "R", "T", "E", "F", "rms_left", "rms_right", "rms", "baseline_mm",
                     "square_mm", "epipolar_px", "board_distance_mm", "cv_rms_left"):
             for bad in (np.nan, np.inf, -np.inf):
                 with self.subTest(key=key, bad=bad):
@@ -278,9 +436,8 @@ class RejectionTests(Base):
                 self.assertRejected(self.mutated(R=bad), "rotation")
 
     def test_zero_and_degenerate_baseline(self):
-        self.assertRejected(self.mutated(T=np.zeros(3), baseline_mm=0.0), "baseline")
-        self.assertRejected(self.mutated(T=np.array([1e-9, 0, 0]), baseline_mm=1e-9), "baseline")
-        self.assertRejected(self.mutated(T=np.array([1e9, 0, 0]), baseline_mm=1e9), "baseline")
+        for x in (0.0, 1e-9, 1e9):
+            self.assertRejected(self.mutated(T=np.array([[x], [0], [0]]), baseline_mm=x), "baseline")
 
     def test_intrinsics(self):
         K = self.fields["K_left"].copy()
@@ -291,50 +448,45 @@ class RejectionTests(Base):
                 k = K.copy()
                 edit(k)
                 self.assertRejected(self.mutated(K_left=k))
-        self.assertRejected(self.mutated(D_left=np.array([1e3, 0, 0, 0, 0])), "implausibly large")
+        self.assertRejected(self.mutated(D_left=np.array([[1e3, 0, 0, 0, 0]])), "implausibly large")
 
     def test_principal_point_outside_image_is_a_warning(self):
         k = self.fields["K_left"].copy()
         k[0, 2] = 9000.0
-        m = cio.load_calibration(self.mutated(K_left=k))
+        E = self.fields["E"]
+        F = np.linalg.inv(self.fields["K_right"]).T @ E @ np.linalg.inv(k)
+        m = cio.load_calibration(self.mutated(K_left=k, F=F))
         self.assertTrue(any("principal point" in w for w in m["load_warnings"]))
 
     def test_invalid_image_sizes(self):
         for value in ([0, 3000], [-4000, 3000], [4000, 0], [8, 3000], [25000, 3000], [4000, 25000]):
-            for key in ("image_size_left", "image_size_right"):
+            for key in ("image_size", "image_size_right"):
                 with self.subTest(key=key, value=value):
                     self.assertRejected(self.mutated(**{key: np.array(value, np.int64)}), "image size")
-
-    def test_unsupported_formats(self):
-        for value in (np.array(2), np.array(0), np.array(-1), np.array(99)):
-            self.assertRejected(self.mutated(format_version=value), "version")
-        self.assertRejected(self.mutated(format_version=np.array(1.0)), "format_version")
-        self.assertRejected(self.mutated(kind=np.array("camera_calibration")), "not a stereo calibration")
 
     def test_checkerboard_and_pairs(self):
         for value in ([2, 6], [8, 2], [500, 6], [0, 0], [-8, 6]):
             self.assertRejected(self.mutated(pattern=np.array(value, np.int64)), "checkerboard")
         for value in (0.0, -1.0, 1e6):
             self.assertRejected(self.mutated(square_mm=np.array(value)), "square size")
-        self.assertRejected(self.mutated(pairs_valid=np.array(0)), "pair counts")
-        self.assertRejected(self.mutated(pairs_valid=np.array(20)), "pair counts")              # more valid than uploaded
-        self.assertRejected(self.mutated(pair_ids=np.array([1, 1] + list(range(3, 15)), np.int64)), "pair counts")
-        self.assertRejected(self.mutated(pair_ids=np.arange(1, 14, dtype=np.int64)), "pair counts")
-        self.assertRejected(self.mutated(pair_ids=np.arange(0, 14, dtype=np.int64)), "pair counts")
+        self.assertRejected(self.mutated(pairs=np.zeros(0, np.int64)), "pair counts")
+        self.assertRejected(self.mutated(pairs_uploaded=np.array(13)), "pair counts")           # fewer uploaded than used
+        self.assertRejected(self.mutated(pairs=np.array([1, 1] + list(range(3, 15)), np.int64)), "pair counts")
+        self.assertRejected(self.mutated(pairs=np.arange(0, 14, dtype=np.int64)), "pair counts")
 
     def test_few_valid_pairs_is_a_warning_not_an_error(self):
-        f = {k: v.copy() for k, v in self.fields.items()}
-        f.update(pairs_valid=np.array(5), pair_ids=np.arange(1, 6, dtype=np.int64))
-        m = cio.load_calibration(pack(f))
+        m = cio.load_calibration(self.mutated(pairs=np.arange(1, 6, dtype=np.int64)))
         self.assertTrue(any("fewer than the recommended" in w for w in m["load_warnings"]))
 
     def test_distortion_metadata(self):
-        self.assertRejected(self.mutated(distortion_model_left=np.array("fisheye")), "unsupported")
+        for key in ("flags", "flags_right"):
+            for value in (1, 256, -1, 128):
+                self.assertRejected(self.mutated(**{key: np.array(value)}), "distortion flags")
         d = self.fields["D_left"].copy()
-        d[4] = 0.01
-        self.assertRejected(self.mutated(distortion_model_left=np.array("radial2"), D_left=d), "do not match")
-        d = np.array([0.1, -0.1, 0.001, 0, 0])
-        self.assertRejected(self.mutated(distortion_model_right=np.array("radial3"), D_right=d), "do not match")
+        d[0, 4] = 0.01
+        self.assertRejected(self.mutated(flags=np.array(136), D_left=d), "do not match")
+        d = np.array([[0.1, -0.1, 0.001, 0, 0]])
+        self.assertRejected(self.mutated(flags_right=np.array(8), D_right=d), "do not match")
         self.assertRejected(self.mutated(cv_models=np.array(["radial2", "full"]), cv_rms_left=np.ones(2), cv_rms_right=np.ones(2)), "cross-validation")
         self.assertRejected(self.mutated(cv_models=np.array(["radial2", "radial3", "bogus"])), "cross-validation")
         self.assertRejected(self.mutated(cv_rms_left=np.array([-2.0, 1.0, 1.0])), "cv_rms_left")
@@ -344,7 +496,7 @@ class RejectionTests(Base):
 
     def test_metrics_and_text_fields(self):
         self.assertRejected(self.mutated(rms_left=np.array(-0.1)), "rms_left")
-        self.assertRejected(self.mutated(rms_stereo=np.array(5000.0)), "rms_stereo")
+        self.assertRejected(self.mutated(rms=np.array(5000.0)), "'rms'")
         self.assertRejected(self.mutated(epipolar_px=np.array([1.0, 5.0, 2.0])), "epipolar_px")      # median above max
         self.assertRejected(self.mutated(rectification_px=np.array([-1.0, 2.0, 3.0])), "rectification_px")
         self.assertRejected(self.mutated(board_distance_mm=np.array([900.0, 500.0])), "board distance")
@@ -410,7 +562,7 @@ class ArchiveSafetyTests(Base):
         EXECUTED["flag"] = False
         for payload in (np.array([Evil()], dtype=object), np.array([{"a": 1}], dtype=object), np.array(Evil(), dtype=object)):
             self.assertRejected(self.mutated(K_left=payload), "read safely")
-            self.assertRejected(self.mutated(kind=payload), "read safely")
+            self.assertRejected(self.mutated(flags=payload), "read safely")
         self.assertRejected(pack({"anything": np.array([Evil()], dtype=object)}))
         self.assertFalse(EXECUTED["flag"], "the loader must never unpickle")
 

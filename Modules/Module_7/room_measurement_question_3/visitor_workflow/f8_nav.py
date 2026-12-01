@@ -1,13 +1,13 @@
-"""F8.31D-2: page navigation row and scroll-to-top for the integrated visitor app (H2, M1).
+"""Page navigation row and scroll-to-top for the integrated visitor app (H2, M1).
 
-Breadcrumb: Home > Module 7 > Run Your Own Experiment > Room Measurement > Camera Calibration > (current step).  Back (on the first page), Home and the first three
-crumbs are plain same-tab links to the main website (no target attribute, so the browser stays in this tab); the website's own pages are on another port, so a link is the
-only way back.  Back on every later page, and the Camera Calibration crumb, are the buttons that move inside this application.
+Breadcrumb: Home > Module 7 > Run Your Own Experiment > Room Measurement Using Stereo Videos > Camera Calibration > (current step).  Back (on the first page), Home and the first three
+crumbs lead to the main website in the same tab (no target attribute); its pages are on another port, so a link is the only way back.  With nothing to lose they are plain
+links; with work in progress they first ask whether to leave; while a calibration or measurement runs they are disabled.  A browser refresh, tab close or typed address cannot be intercepted.  Back on every later page, and the Camera Calibration crumb, are the buttons that move inside this application.
 
 The row has the same structure and shared stylesheet as every Module 7 page (``home_navigation``: the compact back arrow, the Home button, a breadcrumb), so no style is invented.
 Both buttons call ``VisitorSession.go``, which re-checks every readiness rule: navigation can never skip a step whose requirements are not met, and it never discards progress
 (calibration, uploads, frame selections and annotations are only discarded by the actions that really replace them: a new calibration, Start over, Lock).
-"Start over" and "Lock this session" are separate buttons at the bottom of the page and are not part of this row.
+The reset controls ("Reset Calibration", or the session options of the measurement page) are at the bottom of the page and are not part of this row.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import local_mode
 
 ROOT_LABEL = "Measure a Room"
 CALIBRATION_LABEL = "Camera Calibration"
-SITE_LEVELS = (("Module 7", "module-7", "home"), ("Run Your Own Experiment", "module-7", "run_own"), ("Room Measurement", "module-7", "3_visitor"))   # (label, website page, ?view=)
+SITE_LEVELS = (("Module 7", "module-7", "home"), ("Run Your Own Experiment", "module-7", "run_own"), ("Room Measurement Using Stereo Videos", "module-7", "3_visitor"))   # (label, website page, ?view=)
 # Pin the dark navigation colours: the shared stylesheet picks its text colour from the OS preference, but this app is always dark.
 _DARK_PIN = "<style>:root:root:root { --nav-muted: #9AA1AC; --nav-text: #FFFFFF; }</style>"
 def _mask(path):
@@ -47,7 +47,20 @@ _LINK_CSS = f"""<style>
 .st-key-nav_row .st-key-nav_arrow a.nl.ic::before {{ width: 1.2rem; height: 1.2rem; }}
 .st-key-nav_row .st-key-nav_home a.nl.ic::before {{ width: 1.05rem; height: 1.05rem; }}
 .st-key-nav_row a.nl:focus-visible {{ outline: 2px solid {HN.ACCENT}; outline-offset: 2px; }}
+.st-key-f8i_leave_box a.f8i-leave {{ display: inline-block; padding: 0.4rem 1rem; border: 1px solid {HN.ACCENT}; border-radius: 8px; color: #FFFFFF; text-decoration: none; }}
+.st-key-f8i_leave_box a.f8i-leave:hover {{ background: {HN.ACCENT}; }}
 </style>"""
+# The calibration and room-video breadcrumbs are the longest ones and are wider than the 900 px page column.  On wide screens its row alone may extend past the column
+# (centred, never past the window); narrower screens keep the ordinary wrapping.
+_WIDE_NAV_CSS = """<style>
+@media (min-width: 940px) {
+    .stMainBlockContainer .st-key-nav_row { width: max-content; max-width: calc(100vw - 3rem); position: relative; left: 50%; transform: translateX(-50%); }
+}
+</style>"""
+LEAVE_KEY = "f8i_leave"                       # (destination, step) while the visitor is being asked whether to leave
+LEAVE_WARNING = ("Leaving this application ends the current experiment: your calibration, uploads, frame selections, boundaries and results may be lost. "
+                 "Download any results you want to keep first.")
+RUNNING_NOTE = "Links that leave this application are off until it finishes or you cancel it. Refreshing or closing the tab can also lose the experiment."
 
 
 def site_link(path="", view=None):
@@ -79,12 +92,30 @@ def blocked_reason(sess):
     """Why the navigation row is disabled right now (shown as the button help), or None."""
     if sess.measurement.running:
         return "A measurement is running. Cancel it or wait for it to finish."
-    if sess.busy and sess.step == "setup":
+    if sess.busy:
         return "A calibration is running. Cancel it or wait for it to finish."
     return None
 
 
+def _stay():
+    st.session_state.pop(LEAVE_KEY, None)
+
+
+def _ask_leave(href, step):
+    st.session_state[LEAVE_KEY] = (href, step)
+
+
+def _external(sess, key, href, label, why, aria=None, icon=None):
+    """One control that leaves this application.  Nothing to lose: a plain same-tab link.  Work in progress: a button that asks first.  A job running: a disabled button."""
+    if why is None and not sess.has_progress:
+        st.html(_link(href, None if aria else label, aria=aria, icon=icon))
+    else:
+        st.button(aria or label, key=key, icon=f":material/{'arrow_back' if icon == 'arrow' else icon}:" if icon else None, disabled=why is not None, help=why,
+                  on_click=_ask_leave, args=(href, sess.step))
+
+
 def _nav(sess, step):
+    _stay()
     try:
         if step == "wallA":                               # back to the first wall's results (nothing is discarded)
             W.switch_wall(sess, st.session_state, "A", "measure")
@@ -97,37 +128,56 @@ def _nav(sess, step):
 
 
 def render_nav(sess, current_label):
-    st.html(HN._CSS + _DARK_PIN + _LINK_CSS)
+    st.html(HN._CSS + _DARK_PIN + _LINK_CSS + (_WIDE_NAV_CSS if sess.step in ("setup", "import", "review", "ready", "room", "frames", "measure") else ""))
     first = sess.step == "home"
     back = back_target(sess)
     why = blocked_reason(sess)
     with st.container(key="nav_row", horizontal=True, vertical_alignment="center"):
         with st.container(key="nav_arrow"):
             if first:                                    # first page: Back leaves this application for the Room Measurement page of the website (same tab)
-                st.html(_link(site_link("module-7", "3_visitor"), aria="Go back", icon="arrow"))
+                _external(sess, "f8i_nav_leave_back", site_link("module-7", "3_visitor"), "Go back", why, aria="Go back", icon="arrow")
             else:
-                st.button("Go back", key="f8i_nav_back", icon=":material/arrow_back:", on_click=_nav, args=(sess, back or "home"), disabled=back is None or why is not None, help=why)
+                st.button("Go back", key="f8i_nav_back", icon=":material/arrow_back:", on_click=_nav, args=(sess, back or "home"), disabled=back is None or why is not None, help=None)       # the tooltip stays exactly "Back"
         with st.container(key="nav_home"):
-            st.html(_link(site_link(), "Home", icon="home"))                         # the website's homepage, not this application's first page
+            _external(sess, "f8i_nav_leave_home", site_link(), "Home", why, icon="home")  # the website's homepage, not this application's first page
         for index, (label, path, view) in enumerate(SITE_LEVELS):
             with st.container(key=f"nav_crumb_{index}"):
-                st.html(_link(site_link(path, view), label))
+                _external(sess, f"f8i_nav_leave_{index}", site_link(path, view), label, why)
         if first:
             with st.container(key="nav_current"):
                 st.markdown(CALIBRATION_LABEL)
+        elif sess.step in ("room", "frames", "measure"):            # calibration is a completed step, not the parent of the room pages (Back still leads to it)
+            with st.container(key="nav_current"):
+                st.markdown(current_label)
         else:
             with st.container(key=f"nav_crumb_{len(SITE_LEVELS)}"):
                 st.button(CALIBRATION_LABEL, key="f8i_nav_calibration", on_click=_nav, args=(sess, "home"), disabled=why is not None,
                           help=why or "Back to the calibration choices. Your calibration and uploads are kept.")
             with st.container(key="nav_current"):
                 st.markdown(current_label)
+    if why is not None:
+        if sess.measurement.running:
+            return                          # the processing page states what to do
+        st.caption(f":material/hourglass_top: {why} {RUNNING_NOTE}")
+        return
+    pending = st.session_state.get(LEAVE_KEY)
+    if pending and pending[1] == sess.step and sess.has_progress:
+        with st.container(border=True, key="f8i_leave_box"):
+            st.warning(LEAVE_WARNING)
+            c = st.columns(2)
+            c[0].button("Stay and continue", key="f8i_leave_stay", type="primary", on_click=_stay, width="stretch")
+            c[1].html(f'<a class="f8i-leave" href="{pending[0]}">Leave this experiment</a>')
+    elif pending:
+        _stay()
 
 
 def scroll_to_top_if_new_view(ss, view_key):
-    """One-shot: when the page (or the frames sub-step) changes, scroll to the top.  Nothing is emitted on an ordinary rerun, so scrolling within a page is never disturbed."""
+    """One-shot: when the page (or the frames sub-step) changes, scroll to the top.  Nothing is emitted on an ordinary rerun, so scrolling within a page is never disturbed.
+    Returns True on the first run of a new view."""
     if ss.get("f8i_last_view") == view_key:
-        return
+        return False
     ss["f8i_last_view"] = view_key
     n = ss["f8i_scroll_n"] = ss.get("f8i_scroll_n", 0) + 1
     with st.container(key="nav_scroll_reset"):
         st.html(HN._SCROLL_TOP_JS.replace("__N__", str(n)), unsafe_allow_javascript=True)
+    return True

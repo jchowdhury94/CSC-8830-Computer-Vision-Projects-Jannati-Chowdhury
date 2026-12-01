@@ -1,4 +1,4 @@
-"""Stage F8 PoC: server-side chunk store (NO Streamlit import, so it is unit-testable).
+"""server-side chunk store (NO Streamlit import, so it is unit-testable).
 
 Chunks are appended straight to a file on disk; nothing but small metadata (counters, one 32-byte digest per chunk) is kept in RAM.
 
@@ -23,7 +23,7 @@ import signal
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import filelock
@@ -72,9 +72,23 @@ class Limits:
     reserve_sibling: bool = True              # the first slot upload also reserves room for the other camera's video (assumed the same size)
 
 
-def env_limits() -> Limits:
-    """Limits from F8_* environment variables (sizes in MB, times in seconds); defaults otherwise. Invalid values are ignored."""
-    d = Limits()
+# Calibration uploads of the LOCAL application (the launcher run_f8_integrated_app.py sets LOCAL_CALIBRATION_ENV=1): full-length 4K checkerboard recordings exceed
+# 1 GiB per camera.  Room-video limits are not affected, and F8_MAX_FILE_MB / F8_MAX_DISK_MB still override these values.
+LOCAL_CALIBRATION_ENV = "F8_LOCAL_CALIBRATION_LIMITS"
+LOCAL_CALIBRATION_MAX_FILE_MB = 2048
+LOCAL_CALIBRATION_MAX_DISK_MB = 4096
+
+
+def calibration_limits() -> Limits:
+    """The limits of the calibration upload store: ``env_limits``, with the larger local defaults when the local launcher asked for them."""
+    if os.environ.get(LOCAL_CALIBRATION_ENV) != "1":
+        return env_limits()
+    return env_limits(replace(Limits(), max_file_bytes=LOCAL_CALIBRATION_MAX_FILE_MB * MiB, max_disk_bytes=LOCAL_CALIBRATION_MAX_DISK_MB * MiB))
+
+
+def env_limits(defaults: Limits | None = None) -> Limits:
+    """Limits from F8_* environment variables (sizes in MB, times in seconds); ``defaults`` (or ``Limits()``) otherwise. Invalid values are ignored."""
+    d = defaults or Limits()
 
     def num(name, default, scale=1):
         try:
@@ -146,14 +160,14 @@ class Lease:
     cancel_requested: bool = False
     worker_pid: int | None = None
     outcome: str | None = None
-    kind: str = "calibration"                                     # F8.31C-1C: "calibration" (claims LEFT+RIGHT, deletes on expiry) | "reconstruction" (bounded protection only, never deletes)
+    kind: str = "calibration"                                     # "calibration" (claims LEFT+RIGHT, deletes on expiry) | "reconstruction" (bounded protection only, never deletes)
 
 
 class ChunkStore:
     def __init__(self, limits: Limits | None = None, root: str | os.PathLike | None = None, clock=time.monotonic, purge_orphans: bool = True,
                  disk_usage=shutil.disk_usage, slots: tuple = SLOTS, root_prefix: str = ROOT_PREFIX):
         self.limits = limits or Limits()
-        self.slots = tuple(slots)                                     # F8.31A: the room-video store has four slots; the calibration store keeps ('left', 'right')
+        self.slots = tuple(slots)                                     # The room-video store has four slots; the calibration store keeps ('left', 'right')
         self._root_prefix = str(root_prefix)
         self._clock = clock
         self._disk_usage = disk_usage                                 # injectable for tests
@@ -273,7 +287,7 @@ class ChunkStore:
                 continue
             if lease.state == "active" and not (now - lease.t_heartbeat > self.limits.lease_heartbeat_timeout_s or now > lease.hard_deadline):
                 continue
-            if lease.kind == "reconstruction":                        # F8.31C-1C: an abandoned / over-long reconstruction lease just stops protecting; it never deletes
+            if lease.kind == "reconstruction":                        # An abandoned / over-long reconstruction lease just stops protecting; it never deletes
                 lease.cancel_requested = True
                 self._unprotect(lease, "expired")
                 continue
@@ -403,7 +417,8 @@ class ChunkStore:
             extra = size if (slot is not None and lim.reserve_sibling and not has_sibling) else 0     # room for the other camera's video too
             both = " for both videos" if extra else ""
             if self.reserved_bytes() + size + extra > lim.max_disk_bytes:
-                raise UploadError("disk_limit", f"The server's temporary storage limit would be exceeded{both}. Please try again later.")
+                raise UploadError("disk_limit", f"The server's temporary storage limit would be exceeded{both}. Please try again later.",
+                                  reason=self._limit_reason(owner, size + extra))
             usable = self.capacity()["usable_bytes"]                   # REAL free space; decided under the same lock for every session
             if size + extra > usable:
                 raise UploadError("insufficient_disk", f"The server does not have enough free temporary storage{both} for a {size / MiB:.0f} MB file right now "
@@ -418,6 +433,16 @@ class ChunkStore:
             self._uploads[uid] = u
             log.info("upload %s started: %d bytes, %d chunks, slot=%s", uid[:6], size, u.n_chunks, slot)
             return self._ack(u)
+
+    def _limit_reason(self, owner: str, needed: int) -> str:
+        """Why ``needed`` bytes do not fit under the configured cap: 'active_job' (they would, without the videos another session's running job holds),
+        'other_uploads' (other sessions' videos no job is using take up the room) or 'too_large' (they do not fit even beside only this session's own uploads).
+        Called with the lock held, after the sweep."""
+        others = [u for u in self._uploads.values() if u.owner != owner]
+        busy = sum(u.size for u in others if u.leased_by is not None)
+        if busy and self.reserved_bytes() - busy + needed <= self.limits.max_disk_bytes:
+            return "active_job"
+        return "other_uploads" if any(u.leased_by is None for u in others) else "too_large"
 
     def expected_len(self, u: Upload, index: int) -> int:
         return u.chunk_size if index < u.n_chunks - 1 else u.size - (u.n_chunks - 1) * u.chunk_size
@@ -537,7 +562,7 @@ class ChunkStore:
             return removed
 
     def touch_owner(self, owner: str) -> int:
-        """F8.31B: record visitor ACTIVITY (a real interaction on a later page) so that retention, which counts inactivity from the owner's last activity, is not
+        """Record visitor ACTIVITY (a real interaction on a later page) so that retention, which counts inactivity from the owner's last activity, is not
         measured from the upload alone.  Only extends the idle anchor of this owner's existing, non-expired uploads; never resurrects a deleted file and never
         lifts the absolute ``job_max_s`` ceiling.  Returns how many uploads were touched."""
         n = 0
@@ -620,7 +645,7 @@ class ChunkStore:
             return dict(ok=True, lease_id=lease.lease_id, left=info["left"], right=info["right"], heartbeat_timeout_s=self.limits.lease_heartbeat_timeout_s,
                         max_s=self.limits.lease_max_s)
 
-    # ------------------------------------------------------------ F8.31C-1C: bounded protection of uploads while a reconstruction uses them
+    # ------------------------------------------------------------ bounded protection of uploads while a reconstruction uses them
     def acquire_job_lease(self, owner: str, expected: dict, max_s: float) -> dict:
         """Protect the owner's uploads for ONE job, for at most ``max_s`` seconds (capped by ``lease_max_s``).  ``expected``: slot -> (upload_id, sha256) as the frames were chosen.
         Refused (UploadError) when the owner does not hold exactly those complete, intact uploads: ``not_found`` (missing / expired / not this owner's), ``replaced`` (another

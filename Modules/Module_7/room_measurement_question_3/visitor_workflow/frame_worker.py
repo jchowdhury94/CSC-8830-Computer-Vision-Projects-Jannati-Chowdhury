@@ -1,4 +1,4 @@
-"""Stage F8.31B: SANDBOXED, bounded frame inspection / extraction for visitor room videos (NO Streamlit import).
+"""SANDBOXED, bounded frame inspection / extraction for visitor room videos (NO Streamlit import).
 
 The same isolation model as ``f8_chunk_poc/video_check.py``: OpenCV runs in a SEPARATE PROCESS (isolated interpreter ``-I``, scrubbed environment, own process
 group) with a wall-clock timeout, a CPU-time cap and (Linux) an address-space cap; on timeout the whole process group is killed.  The Streamlit process never
@@ -9,11 +9,11 @@ Two operations (both read-only on the video; both write only inside a private, p
 
   ``scan``     one sequential pass.  Optionally the Laplacian-variance sharpness of EVERY frame (used for the original experiment's frame-selection rule) and
                reduced-size PREVIEW images (display only) of the requested indices.
-  ``extract``  one sequential pass.  The requested indices as FULL-RESOLUTION grayscale PNG files (lossless; same convention as Phase 1: 0-based sequential
+  ``extract``  one sequential pass.  The requested indices as FULL-RESOLUTION grayscale PNG files (lossless; same convention as original-estimator: 0-based sequential
                decoding, BGR2GRAY, no seeking, no crop / resize / rotation / resampling) and, optionally, previews.
 
-Limits come from ONE object, ``FrameJobLimits.from_job_limits(JobLimits(video=room_video_limits()))``: the file-size ceiling is the room limit (never F6's
-default 200 MB) and the per-frame pixel ceiling is the F6 job's ``max_frame_pixels``.  They are enforced twice: by the parent BEFORE the worker starts (file
+Limits come from ONE object, ``FrameJobLimits.from_job_limits(JobLimits(video=room_video_limits()))``: the file-size ceiling is the room limit (never core workflow's
+default 200 MB) and the per-frame pixel ceiling is the core workflow job's ``max_frame_pixels``.  They are enforced twice: by the parent BEFORE the worker starts (file
 size) and by the worker itself (decoded size, frame count).
 """
 from __future__ import annotations
@@ -42,9 +42,9 @@ MAX_PREVIEW_LONG_SIDE = 1600
 
 @dataclass(frozen=True)
 class FrameJobLimits:
-    max_file_bytes: int                      # the ROOM limit (``room_video_limits().max_file_bytes``), not F6's 200 MB default
-    max_side_px: int = 16_384                # F6 Stage B (``VideoLimits.max_side_px``)
-    max_frame_pixels: int = 40_000_000       # F6 job (``JobLimits.max_frame_pixels``)
+    max_file_bytes: int                      # the ROOM limit (``room_video_limits().max_file_bytes``), not core workflow's 200 MB default
+    max_side_px: int = 16_384                # Core workflow video validation (``VideoLimits.max_side_px``)
+    max_frame_pixels: int = 40_000_000       # Core workflow job (``JobLimits.max_frame_pixels``)
     max_scan_frames: int = 14_400            # sequential frames one job may decode (120 s at 120 fps)
     max_indices: int = 24                    # frames one job may write
     timeout_s: float = 150.0                 # wall clock for the whole worker
@@ -204,7 +204,6 @@ def _worker_main(request_json: str) -> int:
     except Exception:
         resource = None
     import cv2
-    import numpy as np
     if resource is not None and sys.platform.startswith("linux"):
         try:
             with open("/proc/self/status") as fh:
@@ -306,7 +305,7 @@ def _budget():
 
 def run_frame_job(workspace: FrameWorkspace, video_path, limits: FrameJobLimits, *, full_indices=(), preview_indices=(), sharpness_all=False, worker_cmd=None,
                   coordinator=None, admit: bool = True, wait_s: float = 3.0) -> dict:
-    """Phase D.3: admission, then the unchanged job.  A decode worker is memory-hungry (previously unbudgeted) and must not run next to a calibration or reconstruction, nor in unlimited
+    """Admission, then the unchanged job.  A decode worker is memory-hungry (previously unbudgeted) and must not run next to a calibration or reconstruction, nor in unlimited
     numbers: it takes a ``frames`` slot of the container-wide budget (``resource_budget``; shared by every process of the app, released on success, failure, timeout or cancel, and by the
     kernel if the process dies).  Refusal raises ``FrameJobError('busy')`` with a visitor-safe message; nothing is started and nothing is left behind.  ``wait_s`` lets a SHORT job ahead of
     this one finish, no longer.  ``admit=False`` is for tests only; ``coordinator`` defaults to the application-wide one."""

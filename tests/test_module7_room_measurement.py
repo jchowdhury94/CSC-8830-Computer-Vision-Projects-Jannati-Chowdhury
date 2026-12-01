@@ -1,4 +1,4 @@
-"""Module 7 Part 3 Phase 1: stereo-assisted room measurement (Method J).  Synthetic rigs with known truth + a real-video regression."""
+"""Module 7, Question 3 original-estimator: stereo-assisted room measurement (Method J).  Synthetic rigs with known truth + a real-video regression."""
 import hashlib
 import json
 import os

@@ -1,24 +1,21 @@
-"""Stage F1 annotation prototype: presentation-independent core (NO Streamlit import).
+"""Boundary annotation: presentation-independent core (NO Streamlit import).
 
 * ``View`` / viewport maths: zoom and pan are done by CROPPING the full-resolution frame, never by permanently resizing it, so a displayed pixel maps
   back to the original 2160 x 3840 frame with a known, exactly invertible transform.
 * ``render_view``: draws the crop, the two clicked points, the clicked line and the refined fitted line.
-* ``AnnotationSession``: collects exactly two points per required boundary and calls the EXISTING backend -- ``visitor_measurement.evaluate_set`` (Stage D
-  refinement) and ``visitor_measurement.gate_set`` / ``Confirmation`` (the Stage E2 identity, digest and warning rules).  No line fitting, no confirmation
+* ``AnnotationSession``: collects exactly two points per required boundary and calls the EXISTING backend -- ``visitor_measurement.evaluate_set`` (annotation backend
+  refinement) and ``visitor_measurement.gate_set`` / ``Confirmation`` (the measurement backend identity, digest and warning rules).  No line fitting, no confirmation
   format and no annotation schema is defined here.
 
 Coordinates
 -----------
-Annotation points are FULL-RESOLUTION, lens-DISTORTED frame pixels, OpenCV convention (pixel centres at integers) = Stage D coordinate space ``distorted_full``.
+Annotation points are FULL-RESOLUTION, lens-DISTORTED frame pixels, OpenCV convention (pixel centres at integers) = annotation backend coordinate space ``distorted_full``.
 Display coordinates are continuous, edge-aligned, origin at the top-left of the displayed crop:  full = X0 + u / sx - 0.5  and  u = (full + 0.5 - X0) * sx.
 """
 from __future__ import annotations
 
-import hashlib
-import time
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Mapping
 
 import cv2
@@ -29,13 +26,13 @@ from room_measurement import visitor_annotations as V, visitor_measurement as VM
 ZOOM_MIN, ZOOM_MAX = 1.0, 32.0
 DEFAULT_MAX_CANVAS = (720, 900)
 SOURCE = "local_annotation_ui_prototype"
-BOUNDARY_ORDER = tuple((n[:2], n.split("_")[1], n) for n in VM.REQUIRED_LINES)        # (view_key, boundary_type, line name): the verified Phase 1 order, top_variant 0
+BOUNDARY_ORDER = tuple((n[:2], n.split("_")[1], n) for n in VM.REQUIRED_LINES)        # (view_key, boundary_type, line name): the verified original-estimator order, top_variant 0
 COLORS = dict(clicked=(255, 190, 0), refined=(40, 255, 110), manual=(255, 40, 40), point=(255, 255, 255), point_edit=(255, 80, 80))     # RGB
 
 
 # ------------------------------------------------------------------ association (checked through the backend tables, never assumed)
 def association(line_name: str) -> dict:
-    """view key, placement, camera and boundary of a required line, verified against Stage D's own tables."""
+    """view key, placement, camera and boundary of a required line, verified against annotation backend's own tables."""
     if line_name not in VM.REQUIRED_LINES: raise ValueError(f"{line_name!r} is not a required boundary")
     vk = line_name[:2]; bt = line_name.split("_")[1]; placement, camera = V.VIEW_PLACEMENT[vk]
     if V.VIEW_KEY[(placement, camera)] != vk or bt not in V.CAMERA_BOUNDARIES[camera]: raise ValueError(f"{line_name}: the {camera} camera of {placement} has no {bt} boundary")
@@ -115,7 +112,7 @@ def center_on(full_wh, st: ViewState, point) -> ViewState:
 
 # ------------------------------------------------------------------ rendering
 def line_polyline(line: Mapping, K, D, n=80) -> np.ndarray:
-    """A Stage D line (undistorted pixels, 'v': x = a*y + b or 'h': y = a*x + b) over its span, mapped into the DISTORTED frame the visitor looks at."""
+    """An annotation backend line (undistorted pixels, 'v': x = a*y + b or 'h': y = a*x + b) over its span, mapped into the DISTORTED frame the visitor looks at."""
     u = np.linspace(line["span"][0], line["span"][1], n); w = line["a"] * u + line["b"]; und = np.c_[w, u] if line["kind"] == "v" else np.c_[u, w]
     return V.distort_pixels(und, np.asarray(K, float), np.asarray(D, float))
 
@@ -132,7 +129,7 @@ def render_view(gray: np.ndarray, view: View, points=(), clicked_poly=None, refi
     img = cv2.cvtColor(cv2.resize(crop, view.shown_wh, interpolation=interp), cv2.COLOR_GRAY2RGB)
     if clicked_poly is not None: _poly(img, view, np.asarray(clicked_poly, float), COLORS["clicked"], 2, dashed=True)
     if refined_poly is not None: _poly(img, view, np.asarray(refined_poly, float), COLORS["refined"], 2)
-    if manual_pts is not None and len(manual_pts) == 2: _poly(img, view, np.asarray(manual_pts, float), COLORS["manual"], 2)       # F8.31G: solid red segment between the two SAVED points (full-resolution coordinates)
+    if manual_pts is not None and len(manual_pts) == 2: _poly(img, view, np.asarray(manual_pts, float), COLORS["manual"], 2)       # Solid red segment between the two SAVED points (full-resolution coordinates)
     for i, p in enumerate(points):
         u, v = (float(c) for c in view.to_view(p[0], p[1]))
         if not (-20 <= u <= view.shown_wh[0] + 20 and -20 <= v <= view.shown_wh[1] + 20): continue
@@ -210,11 +207,11 @@ class BoundaryState:
     points: list = field(default_factory=list)       # up to two [x, y] in full-resolution distorted pixels
     edit_index: int | None = None                    # point that the next click replaces
     revision: int = 0                                # bumped on EVERY change of the points
-    raw: dict | None = None                          # submitted Stage D payload
+    raw: dict | None = None                          # submitted annotation backend payload
     result: dict | None = None                       # JSON-able refinement summary
     confirmation: object | None = None               # visitor_measurement.Confirmation
     accepted: bool = False
-    _ev: dict | None = None                          # Stage D evaluation (re-gated, never persisted)
+    _ev: dict | None = None                          # Annotation backend evaluation (re-gated, never persisted)
 
 
 class AnnotationSession:
@@ -283,7 +280,7 @@ class AnnotationSession:
     def clear(self):
         st = self.state(); st.points = []; st.edit_index = None; self._invalidate(st)
 
-    # ---- refinement (Stage D) and gate (Stage E2)
+    # ---- refinement (annotation backend) and gate (measurement backend)
     def can_submit(self) -> bool: return len(self.state().points) == 2
 
     def build_payload(self, st: BoundaryState) -> dict:
@@ -292,7 +289,7 @@ class AnnotationSession:
                                   points=st.points, annotation_id=f"f1:{self.job_id}:set{st.set_index}:{st.line_name}:r{st.revision}", source=SOURCE, frame_fingerprint=rec.frame_fingerprint)
 
     def submit(self) -> dict:
-        """Run the existing Stage D refinement on the two points of the CURRENT boundary and gate it with the Stage E2 rules.  Refuses with fewer than two points."""
+        """Run the existing annotation backend refinement on the two points of the CURRENT boundary and gate it with the measurement backend rules.  Refuses with fewer than two points."""
         st = self.state()
         if len(st.points) != 2: raise ValueError("exactly two points are required before refinement")
         a = association(st.line_name); rec = self.frames[(st.set_index, a["view_key"])]; gray = self.frame(st.line_name); vk = a["view_key"]
@@ -343,10 +340,10 @@ class AnnotationSession:
         return [ln for ln in self.lines if (si, ln) in self.states and self.states[(si, ln)].accepted]
 
     def export(self) -> dict:
-        """Accepted annotations (exact Stage D payloads) and their confirmation records, ready for the Stage E2 backend contract.  Nothing is measured here."""
+        """Accepted annotations (exact annotation backend payloads) and their confirmation records, ready for the measurement backend contract.  Nothing is measured here."""
         anns, confs = [], []
         for (si, ln), st in sorted(self.states.items()):
             if st.accepted and st.raw is not None:
                 anns.append(st.raw)
                 if st.confirmation is not None: confs.append(st.confirmation.to_dict())
-        return dict(schema="csc8830.module7.f1_annotation_export.v1", job_id=self.job_id, annotations=anns, confirmations=confs, note="Stage F1 prototype export; no measurement has been run.")
+        return dict(schema="csc8830.module7.f1_annotation_export.v1", job_id=self.job_id, annotations=anns, confirmations=confs, note="Annotation export; no measurement has been run.")

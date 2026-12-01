@@ -1,54 +1,58 @@
-"""Measurement page (Streamlit drawing only): a short readiness summary, ONE gated action (Calculate Wall Dimensions) and a results-only page.
+"""Measurement pages (Streamlit drawing only): the calculation button of Section 3.3, Step 4 (the processing state and the compact result or failure of the active measurement) and
+Step 5 (the room dimensions, their consistency across frame sets and the optional comparison with measured dimensions).
 
 Every rule lives elsewhere: readiness and the gate in ``f8_measurement`` (the backend's own input check), numbers and wording in ``f8_result_view`` / ``visitor_messages``.
-This module imports neither the backend, nor Method J, nor the adapter.  The only call that can start a measurement is ``svc.measurement.start`` inside ``_start`` below, which runs
-as the click callback of the one Calculate button (so it executes once per click) and which refuses while ``ROOM_PROCESSING_ENABLED`` is False.  There is no other button, route,
-query parameter, environment switch or callback.
+This module imports neither the backend, nor Method J, nor the adapter.  The only call that can start a measurement is ``svc.measurement.start`` inside ``_start`` below, which is
+reached from the click callback of the calculate button (``calculate``) and of Retry after a failure that is worth retrying, so it executes once per click, and which refuses while
+the gate is closed.  There is no other route, query parameter, environment switch or callback.
 
-The results page is organised around ``view["dimensions"]`` (a list of measurements): it draws whatever the view model yields, so a further measurement can be added in
-``f8_result_view.MEASUREMENTS`` without redesigning the page.  Nothing about a measurement that does not exist is drawn.
+The results state the dimensions and their consistency across frame sets.  They rate nothing and recommend nothing: the visitor decides.  Actual dimensions typed on Step 5 only enter
+the error figures of that page and of its download; no calculation reads them.
 """
 from __future__ import annotations
 
 import json
-import time
 
+import pandas as pd
 import streamlit as st
 
 import f8_measurement as M
 import f8_result_view as RVW
+import f8_guided_text as GT
+import f8_setup_figures as FIG
 import f8_ui_text as UT
 import f8_walls as W
-import room_videos as RV
 
 ACCENT = "#C9363E"
-TONE_COLOR = {"good": "#2E9E5B", "warn": "#E0A526", "bad": "#C9363E", "info": "#4C8DD6", "neutral": "#9AA1AC"}
-CSS = f"""<style>
-.f8m-card {{ border: 1px solid #2A2E37; border-left: 5px solid {ACCENT}; border-radius: 10px; padding: 1rem 1.2rem; background: #14171C; height: 100%; }}
-.f8m-label {{ color: #B8BDC7; font-size: 0.95rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }}
-.f8m-value {{ font-size: 3rem; font-weight: 800; line-height: 1.05; color: #FFFFFF; }}
-.f8m-sub {{ color: #B8BDC7; font-size: 1.1rem; }}
-.f8m-title {{ font-size: 2rem; font-weight: 800; margin: 0.2rem 0 0.8rem; }}
-.f8m-note {{ color: #B8BDC7; margin: 0.9rem 0 0.6rem; }}
-.f8m-warn {{ border-left: 4px solid #E0A526; padding: 0.4rem 0.9rem; margin: 0.4rem 0; background: #1B1A14; border-radius: 6px; }}
-/* Download Results: a compact, prominent red button (fits its label; slightly taller than a default button) */
-.st-key-f8i_m_dl button {{ min-height: 3rem; padding: 0.4rem 1.4rem; background-color: {ACCENT}; border: 2px solid {ACCENT}; color: #FFFFFF; border-radius: 10px; }}
-.st-key-f8i_m_dl button p {{ font-size: 1.1rem; font-weight: 700; color: #FFFFFF; }}
-.st-key-f8i_m_dl button:hover {{ background-color: #A62A31; border-color: #A62A31; color: #FFFFFF; }}
-.st-key-f8i_m_second button {{ min-height: 3.4rem; padding: 0.5rem 1.8rem; background-color: {ACCENT}; border: 2px solid {ACCENT}; color: #FFFFFF; border-radius: 10px; }}
-.st-key-f8i_m_second button p {{ font-size: 1.2rem; font-weight: 800; color: #FFFFFF; }}
-.st-key-f8i_m_second button:hover {{ background-color: #A62A31; border-color: #A62A31; color: #FFFFFF; }}
-.f8m-src {{ color: #9AA1AC; font-size: 0.9rem; margin-top: 0.3rem; }}
-.st-key-f8i_m_actions button {{ min-height: 3rem; }}
-.st-key-f8i_m_actions > div {{ flex: 0 0 auto; width: auto; }}
+CSS = """<style>
+.f8m-title { font-size: 1.35rem; font-weight: 700; margin: 0.2rem 0 0.6rem; }
+.st-key-f8i_m_actions button { min-height: 3rem; }
+.st-key-f8i_m_actions > div { flex: 0 0 auto; width: auto; }
 </style>"""
-STEP_TEXT = {"home": "calibration", "ready": "calibration", "room": "room videos", "frames": "frames and boundaries"}
-STEP_NAMES = RVW.STEP_LABEL
-CALCULATE = "Calculate Wall Dimensions"
-RECALCULATE = "Recalculate Wall Dimensions"
-CALCULATE_B = "Calculate Room Length"
-RECALCULATE_B = "Recalculate Room Length"
+HIDE_STALE_CSS = UT.HIDE_STALE_CSS
+CALCULATE = W.CALCULATE_LABEL["A"]
+CALCULATE_B = W.CALCULATE_LABEL["B"]
+SHOW_RESULT = "View Measurement Results"
+RUNNING_TITLE = {"A": "Calculating Width and Height", "B": "Calculating Room Length"}
+KEEP_OPEN = "Keep this page open. Do not refresh or close it while the measurement is running."
+FAILED_TITLE = {"A": "Width and Height Measurement Could Not Be Completed", "B": "Room Length Measurement Could Not Be Completed"}
+CANCEL = "Cancel Measurement"
+REVIEW = "Review Boundaries"
+REDO = "Redo Measurement"
+TO_VIDEOS = "Return to Video Acquisition"
+RETRY = "Retry Measurement"
+VIEW_ROOM = "View Final Room Dimensions"
+SD_NOTE = "A smaller standard deviation indicates greater consistency across frame sets, but does not necessarily indicate greater accuracy."
+ROOM_SD_NOTE = "A smaller standard deviation indicates greater consistency, but not necessarily greater accuracy."
+ROOM_SECTIONS = ("5.1 Estimated Room Dimensions", "5.2 Measurement Consistency", "5.3 Measurement Validation (Optional)")
+SCHEMATIC_NOTE = "Schematic of the estimated dimensions, not to scale and not a 3D reconstruction of the room."
+ACTUAL_INTRO = "Enter any dimension you measured physically to compare it with the estimate. The estimates do not change."
+DASH = "—"
+NOT_AVAILABLE = "Not available"
+ROOM_KEY = "f8i_m_room"                        # which pair of results the visitor asked to see as the final room dimensions
+REDO_KEY = "f8i_m_redo_ask"
 CHANGED_NOTE = "Your inputs changed, so the previous result was cleared. Calculate again to use the updated inputs."
+NO_RESULT_NOTE = "There is no current result for this measurement. Calculate it from Section 3.3."
 
 
 def _go(sess, step):
@@ -58,112 +62,77 @@ def _go(sess, step):
         st.session_state["f8i_msg"] = str(e)
 
 
-def _badge(label, tone):
-    st.markdown(f"<span class='f8i-badge' style='background:{TONE_COLOR[tone]}'>{label}</span>", unsafe_allow_html=True)
-
-
-def _table(rows):
-    if rows:
-        st.table([{"Item": a, "Value": b} for a, b in rows])
-
-
-# ------------------------------------------------------------------ readiness (short)
-def _technical_inputs(rd, ctx):
-    """Developer-level detail about the inputs (calibration id, hashes, warnings, per-item state): ONE collapsed section."""
-    s = rd.summary
-    if s:
-        rows = [("Calibration id", str(s.get("calibration_id", "—"))), ("Quality", str(s.get("quality", "—"))),
-                ("Camera ordering", " → ".join(str(c).title() for c in s.get("camera_order", [])) or "—"),
-                ("Calibration image size", " × ".join(str(v) for v in s.get("calibration_size_wh", [])) + " px"),
-                ("Baseline", f"{s['baseline_mm']:g} mm ({UT.baseline_phrase((ctx or {}).get('baseline_source'))})" if "baseline_mm" in s else "—")]
-        for slot in (RV.ROOM_UPLOAD_SLOTS_3 if s.get("n_viewpoints") == 3 else RV.ROOM_UPLOAD_SLOTS):
-            v = (s.get("videos") or {}).get(slot)
-            rows.append((RV.SLOT_INFO[slot][2], "missing or expired" if v is None else f"{v['size_wh'][0]} × {v['size_wh'][1]} px · {v['frames']} frames"))
-        rows.append(("Frame sets usable", f"{s.get('frame_sets_usable', 0)} of {s.get('n_frame_sets', 0)}"))
-        if s.get("n_viewpoints") == 3:
-            rows.append(("Method", "three-viewpoint Wall B (fast matcher by default)"))
-        _table(rows)
-        vids = s.get("videos") or {}
-        if any(vids.values()):
-            st.table([{"Video": RV.SLOT_INFO[k][2], "SHA-256": v["sha256"]} for k, v in vids.items() if v])
-    for m in rd.warnings:
-        st.caption(m)
-
-
-def _readiness(sess, rd, ctx=None):
-    """One short summary line; unmet requirements (real problems) are listed with a button to the step that fixes them."""
-    s = rd.summary or {}
-    if rd.ready:
-        n = int(s.get("n_frame_sets", 0))
-        if s.get("n_viewpoints") == 3:
-            st.success(f"Ready to calculate · calibration accepted · 6 videos (3 viewpoints) · {s.get('frame_sets_usable', 0)} usable frame sets · {s.get('verticals_marked', 0)} wall corner lines")
-        else:
-            st.success(f"Ready to calculate · calibration accepted · 4 videos · {n} frame sets · {s.get('seeds_marked', 0)} wall/ceiling boundaries")
-    else:
-        for item in rd.items:
-            if item.ok:
-                continue
-            st.markdown(UT.line("bad", f"**{item.label}** · {item.detail}"))
-            for p in item.problems:
-                st.markdown(f"&nbsp;&nbsp;&nbsp;{p}")
-            if item.step:
-                st.button(f"Fix this: go to the {STEP_TEXT.get(item.step, item.step)}", key=f"f8i_m_fix_{item.key}", on_click=_go, args=(sess, item.step))
-        status_text = {"current": "", "incomplete": "Some inputs are missing.", "expired": "An uploaded video has expired and must be uploaded again.",
-                       "replaced": "A video was replaced after the frames were chosen; choose the frames again.", "calibration_changed": "The calibration changed after the frames were chosen.",
-                       "not_accepted": "No calibration is accepted."}[rd.input_status]
-        if status_text:
-            st.info(status_text)
-    with st.expander("Technical Details"):
-        _technical_inputs(rd, ctx)
-
-
 # ------------------------------------------------------------------ action
-def _start(svc, sess):
-    """Click callback of the ONE calculate button: runs once per click (a rerun never starts anything).  A refusal is shown on the next render."""
+def _start(svc, sess) -> bool:
+    """Start the measurement once (click callbacks only: a rerun never starts anything).  A refusal is shown on the next render."""
     try:
         svc.measurement.start(sess)
     except M.MeasurementError as e:
         st.session_state["f8i_m_err"] = str(e)
+        return False
+    st.session_state.pop("f8i_m_err", None)
+    return True
+
+
+def _label(sess) -> str:
+    return CALCULATE_B if sess.active_wall == "B" else CALCULATE
+
+
+def _repeatable(result) -> bool:
+    """Whether the same inputs are worth calculating again: only a stopped or refused run (cancelled, busy, memory, time limit), never a measurement or a rejection of these inputs."""
+    return not _accepted(result) and RVW.failure_card(result)["retry"]["kind"] == "again"
+
+
+def calculate(svc, sess):
+    """Click callback of the Section 3.3 button: validate the inputs again, open Step 4 and start ONE calculation.  A result already held for exactly these inputs is shown instead."""
+    if sess.measurement.running:
+        return
+    try:
+        svc.go_measure(sess)
+    except Exception as e:                                    # ServiceError: shown on the next render, never a traceback
+        st.session_state["f8i_msg"] = str(e)
+        return
+    held = svc.measurement.current(sess)                      # discards a result whose inputs changed
+    if held is not None and not _repeatable(held):
+        return
+    if _start(svc, sess):
+        sess.measurement.notes.clear()                        # the earlier result's replacement is the calculation that just started
     else:
-        st.session_state.pop("f8i_m_recalc", None)
-        st.session_state.pop("f8i_m_err", None)
+        _go(sess, "frames")
 
 
-def _action(svc, sess, rd):
+def calculate_button(svc, sess, ready: bool, key: str):
+    """The one primary button of Section 3.3."""
     if st.session_state.get("f8i_m_err"):
         st.error(st.session_state.pop("f8i_m_err"))
-    second = sess.active_wall == "B"
-    label = (RECALCULATE_B if second else RECALCULATE) if st.session_state.get("f8i_m_recalc") else (CALCULATE_B if second else CALCULATE)
-    if not rd.gate_open:
+    held = svc.measurement.unchanged_result(sess) if ready else None
+    if held is not None and not _repeatable(held):
+        st.button(SHOW_RESULT, key=key, type="primary", on_click=calculate, args=(svc, sess))
+    elif not svc.measurement.gate_open(sess):
         st.info(RVW.GATE_MESSAGE)
-        st.button(label, key="f8i_m_start_off", disabled=True, type="primary")                    # no handler: the gate is a code constant, not a UI state
-        return
-    st.button(label, key="f8i_m_start", type="primary", disabled=not rd.ready or sess.measurement.running, on_click=_start, args=(svc, sess))
+        st.button(_label(sess), key=key, type="primary", disabled=True)                    # no handler: the gate is a code constant, not a UI state
+    else:
+        st.button(_label(sess), key=key, type="primary", disabled=not ready or sess.measurement.running, on_click=calculate, args=(svc, sess))
+
+
+def _running_body(svc, sess):
+    """The live state of the running job (a fragment: only this part refreshes, so nothing of the earlier page stays behind).  When the job has ended the whole page is redrawn."""
+    if not sess.measurement.running:
+        st.rerun()
+    job = sess.measurement.job
+    st.markdown(f"<div class='f8i-working' role='status'><span class='f8i-spinner'></span>{RUNNING_TITLE[sess.active_wall]}</div>", unsafe_allow_html=True)
+    st.markdown(f"**Elapsed time:** {UT.elapsed_clock(job.elapsed())}")
+    st.caption(KEEP_OPEN)
+    st.button(CANCEL, key="f8i_m_cancel", on_click=svc.measurement.cancel, args=(sess,), disabled=job.cancelled)
 
 
 def _running(svc, sess):
-    job = sess.measurement.job
-    label, _, sentence = RVW.STATE_TEXT[RVW.PROCESSING if job.stage == "processing" else RVW.VALIDATING]
-    _badge(label, "info")
-    st.caption(f"{sentence} · {job.elapsed():.0f} s elapsed")
-    with st.spinner(f"{job.stage.capitalize()}…"):
-        if st.button("Cancel the measurement", key="f8i_m_cancel"):
-            svc.measurement.cancel(sess)
-        if st.session_state.get("f8i_m_autorefresh", True):
-            time.sleep(1.0)
-    if st.session_state.get("f8i_m_autorefresh", True):
-        st.rerun()
+    st.html(HIDE_STALE_CSS)
+    every = 1.0 if st.session_state.get("f8i_m_autorefresh", True) else None
+    st.fragment(_running_body, run_every=every)(svc, sess)
 
 
 # ------------------------------------------------------------------ results
-def _metric(col, label, dim, src=None):
-    with col:
-        if dim is None:
-            st.markdown(f"<div class='f8m-card'><div class='f8m-label'>{label}</div><div class='f8m-value'>—</div><div class='f8m-sub'>not available</div></div>", unsafe_allow_html=True)
-        else:
-            st.markdown(f"<div class='f8m-card'><div class='f8m-label'>{label}</div><div class='f8m-value'>{dim['cm_text']}</div><div class='f8m-sub'>{dim['m_text']}</div>{f"<div class='f8m-src'>{src}</div>" if src else ""}</div>", unsafe_allow_html=True)
-
-
 def _ask_new(): st.session_state["f8i_m_new_ask"] = True
 def _cancel_new(): st.session_state.pop("f8i_m_new_ask", None)
 
@@ -171,47 +140,153 @@ def _cancel_new(): st.session_state.pop("f8i_m_new_ask", None)
 def _do_new(svc, sess):
     st.session_state.pop("f8i_m_new_ask", None)
     sess.reset(svc.store, svc.room_store)                         # the same cleanup path as Start over: deletes this session's uploads, frames, boundaries and result
+    sess.actual_cm = {}                                           # also for a session whose older ``reset`` predates this field
 
 
-def _render_three_view(t):
-    """The quality of a three-viewpoint Wall B result, shown in the open: the headline, every frame set's classification, every warning and failure with its corrective action, the indicators and
-    the owner's limitations statement.  Nothing is hidden behind a collapsed section (warnings accompany the number)."""
-    if t is None:
-        return
-    st.markdown(f"**{t['headline']}** · 3 viewpoints · {t['frames_usable']} of {t['n_frame_sets']} frame sets used")
-    st.caption(t["method"])
-    if t["excluded"]:
-        st.markdown(UT.line("warn", "Frame set(s) " + ", ".join(map(str, t["excluded"])) + " were not used because their four vertical corners were not all marked."))
-    for f in t["frames"]:
-        head = f"**Frame set {f['frame_set']}** · " + {"OK": "no quality warning", "WARNINGS": "usable, with warnings", "FAILED": "not usable"}.get(f["status"], f["status"]) + ("" if f["length"] is None else f" · {f['length']['cm_text_precise']}")
-        st.markdown(UT.line({"OK": "ok", "WARNINGS": "warn", "FAILED": "bad"}.get(f["status"], "warn"), head))
-        for x in f["hard_failures"]:
-            st.markdown("&nbsp;&nbsp;&nbsp;" + UT.line("bad", f"{x['meaning'] or x['message']} {x['next_step'] or ''}".strip()))
-        for x in f["warnings"]:
-            st.markdown("&nbsp;&nbsp;&nbsp;" + UT.line("warn", f"{x['meaning'] or x['message']} ({x['message']}) {x['next_step'] or ''}".strip()))
-    for x in t["aggregate_warnings"]:
-        st.markdown(UT.line("warn", f"{x['meaning'] or x['message']} {x['message']} {x['next_step'] or ''}".strip()))
-    if t["message"] and not t["ok"]:
-        st.markdown(UT.line("bad", t["message"]))
-    if t["indicators"]:
-        with st.expander("Quality indicators"):
-            _table(t["indicators"])
-            st.caption(t["quality_note"])
-    if t["limitations"]:
-        st.markdown(f"<div class='f8m-note'><b>Measurement Limitations</b><br>{t['limitations']}</div>", unsafe_allow_html=True)
+# ------------------------------------------------------------------ the result of ONE measurement
+def _cm(mm, digits=1) -> str:
+    return NOT_AVAILABLE if mm is None else f"{mm / 10.0:.{digits}f} cm"
 
 
-def _per_set_table(v):
-    rows = []
-    for s in v["per_set"]:
-        row = {"Frame set": s["frame_set"]}
-        for m in v["dimensions"]:
-            d = (s.get("dims") or {}).get(m["key"])
-            row[m["label"].replace("Estimated ", "")] = "—" if d is None else d["cm_text_precise"]
-        if s["status"] != "reconstructed":
-            row["Note"] = s.get("failure") or "Not used"
-        rows.append(row)
-    return rows
+def _show_room(svc, sess):
+    st.session_state[ROOM_KEY] = room_token(sess)
+
+
+def room_token(sess):
+    """Identifies the pair of results now held by the two walls; a recalculated or discarded result gives a different token."""
+    out = []
+    for w in ("A", "B"):
+        if w == sess.active_wall:
+            out.append(sess.measurement.result)
+        else:
+            with sess.on_wall(w):
+                out.append(sess.measurement.result)
+    return None if any(r is None for r in out) else tuple(id(r) for r in out)
+
+
+def showing_room(sess, ss) -> bool:
+    """Whether the visitor asked for the final room dimensions of exactly the two results now held, both accepted."""
+    token = ss.get(ROOM_KEY)
+    if token is None or sess.measurement.running or token != room_token(sess):
+        return False
+    results = []
+    for w in ("A", "B"):
+        with sess.on_wall(w):
+            results.append(sess.measurement.result)
+    return all(_accepted(r) for r in results)
+
+
+def _ask_redo(): st.session_state[REDO_KEY] = True
+def _keep_result(): st.session_state.pop(REDO_KEY, None)
+
+
+def _redo(sess):
+    """Start THIS measurement again: its result, frames and boundaries are discarded and it returns to its video acquisition (its videos are kept and may be replaced).
+    The calibration and the other measurement are untouched."""
+    ss = st.session_state
+    ss.pop(REDO_KEY, None)
+    sess.measurement.discard()
+    sess.close_frames()
+    for k in [k for k in list(ss) if str(k).startswith(("f8i_fs_", "f8i_bd_", "f8i_an_", "f8i_tv_"))]:
+        del ss[k]
+    _go(sess, "room")
+
+
+def _redo_confirmation(sess):
+    what = "width and height" if sess.active_wall == "A" else "length"
+    st.warning(f"Redo the {what} measurement? Its result, selected frames and boundaries are discarded. Its videos, the calibration and the other measurement are kept.")
+    c = st.columns(2)
+    c[0].button("Keep This Result", key="f8i_m_redo_no", width="stretch", on_click=_keep_result)
+    c[1].button("Discard and Redo", key="f8i_m_redo_yes", type="primary", width="stretch", on_click=_redo, args=(sess,))
+
+
+def render_result(svc, sess, result, *, other_accepted=False):
+    """The compact result of the active measurement, with the visitor's choices: continue, review the boundaries, or redo it."""
+    wall = sess.active_wall
+    v = RVW.build_view(result, (svc.calibration_context(sess) or {}).get("baseline_source"))
+    stats = RVW.frame_statistics(result)
+    dims = (("Width", "width", "width_mm"), ("Height", "height", "height_mm")) if wall == "A" else (("Length", "width", "width_mm"),)      # a length is stored as its wall's horizontal value
+    cells = [(f"Estimated {name}", _cm(None if v[key] is None else v[key]["mm"])) for name, key, _ in dims]
+    cells.append(("Usable Frame Sets", f"{stats['usable']} of {stats['selected']}"))
+    cols = st.columns(len(cells))
+    for col, (label, value) in zip(cols, cells):
+        col.metric(label, value, border=True)
+    cols = st.columns(len(cells))
+    for col, (name, _, field) in zip(cols, dims):
+        col.metric(f"{name} Standard Deviation", _cm(stats["sd_mm"][field], 2), border=True)
+    st.caption(f"Sample standard deviation of the usable frame sets. {SD_NOTE}")
+    note = RVW.frame_set_note(stats)
+    if note:
+        st.caption(note)
+    st.markdown(GT.RESULTS_LIMITATION)
+    with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions"):
+        if other_accepted:
+            st.button(VIEW_ROOM, key="f8i_m_view_room", type="primary", on_click=_show_room, args=(svc, sess))
+        elif wall == "A":
+            st.button(W.SECOND_WALL_ACTION, key="f8i_m_second_btn", type="primary", on_click=_second_wall, args=(sess,))
+        else:
+            st.button("Go to Width and Height Measurement", key="f8i_m_view_a", type="primary", on_click=_view_wall, args=(sess, "A"))
+        st.button(REVIEW, key="f8i_m_change", on_click=_go, args=(sess, "frames"), help="Look at or correct the boundaries. Your videos and boundaries are kept.")
+        st.button(REDO, key="f8i_m_redo", on_click=_ask_redo, help="Start this measurement again from its videos.")
+    if st.session_state.get(REDO_KEY):
+        _redo_confirmation(sess)
+
+
+# ------------------------------------------------------------------ a measurement that could not be completed
+_ISSUE_TEXT = {"CORNER_DIRECTION": "The reconstructed wall corners did not satisfy the existing verticality check."}
+_ISSUE_UNIT = {"CORNER_DIRECTION": "°", "FLOOR_ANGLE": "°", "CORNER_OFF_FLOOR": " mm", "REG_RMS": " mm"}
+
+
+def reconstruction_issues(three_view) -> list:
+    """The failed reconstruction checks of a three-viewpoint result, one entry per check: [(sentence, [detail lines])].  Identical findings of several frame sets are listed once,
+    with the viewpoint, the frame sets, the measured values and the limit exactly as recorded.  Advisory warnings are never included."""
+    found: dict = {}
+    for f in (three_view or {}).get("frames", []):
+        for x in f.get("hard_failures", []):
+            found.setdefault(x["code"], {}).setdefault(x.get("scope"), []).append((f["frame_set"], x.get("value"), x.get("limit"), x.get("meaning") or x.get("message")))
+    out = []
+    for code, scopes in found.items():
+        unit = _ISSUE_UNIT.get(code, ""); details = []
+        for scope, rows in scopes.items():
+            name = f"Viewpoint {scope[1:]}" if isinstance(scope, str) and scope[:1] == "V" and scope[1:].isdigit() else None
+            sets = ", ".join(str(r[0]) for r in rows)
+            line = (f"{name} · " if name else "") + f"Frame Set{'s' if len(rows) > 1 else ''} {sets}"
+            values = [r[1] for r in rows]; limit = rows[0][2]
+            if all(isinstance(v, (int, float)) for v in values) and isinstance(limit, (int, float)):
+                line += ": " + ", ".join(f"{v:.3g}{unit}" for v in values) + f" (limit {limit:g}{unit})"
+            details.append(line)
+        out.append((_ISSUE_TEXT.get(code) or next(iter(scopes.values()))[0][3], details))
+    return out
+
+
+def _render_failure(svc, sess, result):
+    v = RVW.build_view(result, (svc.calibration_context(sess) or {}).get("baseline_source"))
+    f = v["failure"]
+    st.markdown(f"<div class='f8m-title'>{FAILED_TITLE[sess.active_wall]}</div>", unsafe_allow_html=True)
+    t = v.get("three_view")
+    stats = RVW.frame_statistics(result)
+    usable = t["frames_usable"] if t is not None and t.get("frames_usable") is not None else stats["usable"]
+    issues = reconstruction_issues(t)
+    if t is not None and f["code"] == "THREE_VIEW_INSUFFICIENT_EVIDENCE":
+        st.metric("Usable Frame Sets", f"{usable} of {stats['selected']}", border=True)
+        lead = "None of the frame sets passed" if not usable else f"Only {usable} frame set passed"
+        st.error(f"{lead} the existing reconstruction checks. At least two usable frame sets are required.")
+    else:
+        if v["state"] != RVW.DONE_FAILED:
+            st.markdown(f"**{v['label']}**")                  # busy, memory, time limit or changed inputs: nothing was concluded about the room
+        st.error(f["what"] + (f" {f['next_step']}" if f["next_step"] else ""))
+    for sentence, details in issues:
+        st.markdown(f"**{sentence}**" + "".join(f"\n- {d}" for d in details))
+    st.caption("No dimension is reported.")
+    gate = svc.measurement.gate_open(sess)
+    with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions"):
+        steps = [a["step"] for a in f["actions"]]
+        if f["retry"]["kind"] == "again" and gate:
+            st.button(RETRY, key="f8i_m_retry", type="primary", disabled=sess.measurement.running, on_click=_start, args=(svc, sess))
+        if "home" in steps:
+            st.button("Go to the Calibration", key="f8i_m_retry_home", on_click=_go, args=(sess, "home"))
+        st.button(REVIEW, key="f8i_m_review", type="primary" if f["retry"]["kind"] != "again" else "secondary", on_click=_go, args=(sess, "frames"))
+        st.button(TO_VIDEOS, key="f8i_m_videos", on_click=_go, args=(sess, "room"))
 
 
 def _second_wall(sess):
@@ -235,140 +310,6 @@ def _change_wall(sess, wall):
         st.session_state["f8i_msg"] = str(e)
 
 
-def _actions(svc, sess, doc, *, second_wall=False):
-    if second_wall:
-        with st.container(key="f8i_m_second_box"):
-            st.caption(W.SECOND_WALL_HINT)
-            st.button(W.SECOND_WALL_ACTION, key="f8i_m_second", icon=":material/arrow_forward:", on_click=_second_wall, args=(sess,), width="content")
-    with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions"):
-        if doc is not None:
-            st.download_button("Download Results", json.dumps(doc, indent=1).encode(), file_name="room_measurement_summary.json", mime="application/json", key="f8i_m_dl",
-                               type="primary", icon=":material/download:", width="content", help="Numbers only. No video or frames are included.")
-        st.button("Change Boundaries", key="f8i_m_change", icon=":material/edit:", on_click=_go, args=(sess, "frames"), help="Return to the boundary editor. Your uploaded videos are kept.")
-        st.button("New Measurement", key="f8i_m_new", icon=":material/add:", on_click=_ask_new)
-    if st.session_state.get("f8i_m_new_ask"):
-        st.warning("Start a new measurement? This deletes the calibration, uploaded videos, frames, boundaries and result of this session. Download your results first if you want to keep them.")
-        c = st.columns(2)
-        c[0].button("Yes, start a new measurement", key="f8i_m_new_yes", type="primary", width="stretch", on_click=_do_new, args=(svc, sess))
-        c[1].button("Cancel", key="f8i_m_new_no", width="stretch", on_click=_cancel_new)
-
-
-def _resource_use(v):
-    """Read-only 'Resource Use' section of Technical Details (the numbers of this calculation, from the result's own record; nothing is measured here)."""
-    rows = v.get("resources")
-    if rows:
-        st.markdown("**Resource Use**")
-        _table(rows)
-
-
-def _technical_result(v):
-    with st.expander("Technical Details"):
-        _technical_body(v)
-
-
-def _technical_body(v):
-    if True:
-        for w in v["warnings"]:
-            st.markdown(f"<div class='f8m-warn'><b>{w['meaning']}</b><br>Why it matters: {w['reliability']}<br>What you can do: {w['action']}<br><small>{w['code']}</small></div>", unsafe_allow_html=True)
-        if v["notice"]:
-            st.caption(v["notice"])
-        if v["seconds"] is not None:
-            st.caption(f"Processing time: {v['seconds']:.1f} s")
-        _table(v["pose"] and [("Pose · " + a, b) for a, b in v["pose"]])
-        _table(v["registration"] and [("Registration · " + a, b) for a, b in v["registration"]])
-        _table(v["provenance"])
-        _table(v.get("technical"))
-        _resource_use(v)
-        st.caption(v["disclaimer"])
-
-
-def render_wall_a_done(svc, sess, result):
-    """After Wall A alone: NOT a final page.  Step 1 of 2 is done; the one prominent action is to continue to Wall B."""
-    src = (svc.calibration_context(sess) or {}).get("baseline_source")
-    v = RVW.build_view(result, src)
-    st.markdown(f"<div class='f8m-title'>{W.WALL_A_DONE_TITLE}</div>", unsafe_allow_html=True)
-    cols = st.columns(2, gap="medium")
-    _metric(cols[0], "Room Width", v["width"])
-    _metric(cols[1], "Room Height", v["height"])
-    st.markdown(f"<div class='f8m-note'>{W.WALL_A_DONE_TEXT}</div>", unsafe_allow_html=True)
-    with st.container(key="f8i_m_second"):
-        st.button(W.SECOND_WALL_ACTION, key="f8i_m_second_btn", icon=":material/arrow_forward:", type="primary", on_click=_second_wall, args=(sess,), width="stretch")
-    with st.expander("Wall A Details"):
-        st.caption(v["estimate_note"])
-        if v["warnings"] or v["notice"]:
-            st.caption("Some automatic checks raised notes. They are listed below; they do not stop the estimate from being shown.")
-        if v["partial"]:
-            st.markdown(UT.line("warn", "Only one dimension could be computed."))
-        if v["per_set"]:
-            st.table(_per_set_table(v))
-        _technical_body(v)
-        doc = RVW.summary_document(result, src)
-        if doc is not None:
-            st.download_button("Download Wall A Results", json.dumps(doc, indent=1).encode(), file_name="room_measurement_wall_a.json", mime="application/json", key="f8i_m_dl_a",
-                               icon=":material/download:", width="content", help="Numbers only. No video or frames are included.")
-    with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions"):
-        st.button("Change Boundaries", key="f8i_m_change", icon=":material/edit:", on_click=_go, args=(sess, "frames"), help="Return to the boundary editor. Your uploaded videos are kept.")
-        st.button("New Measurement", key="f8i_m_new", icon=":material/add:", on_click=_ask_new)
-    if st.session_state.get("f8i_m_new_ask"):
-        st.warning("Start a new measurement? This deletes the calibration, uploaded videos, frames, boundaries and result of this session.")
-        c = st.columns(2)
-        c[0].button("Yes, start a new measurement", key="f8i_m_new_yes", type="primary", width="stretch", on_click=_do_new, args=(svc, sess))
-        c[1].button("Cancel", key="f8i_m_new_no", width="stretch", on_click=_cancel_new)
-
-
-def render_result(svc, sess, result, *, second_wall=False):
-    src = (svc.calibration_context(sess) or {}).get("baseline_source")
-    v = RVW.build_view(result, src)
-    if not v["accepted"]:
-        return _render_failure(svc, sess, v)
-    st.markdown(f"<div class='f8m-title'>{v['title']}</div>", unsafe_allow_html=True)
-    dims = v["dimensions"]
-    cols = st.columns(max(len(dims), 1), gap="medium")
-    for col, m in zip(cols, dims):
-        _metric(col, m["label"], m["value"])
-    if v["three_view"] is not None:
-        _render_three_view(v["three_view"])
-    else:
-        if v["partial"]:
-            st.markdown(UT.line("warn", "Only one dimension could be computed."))
-        st.markdown(f"<div class='f8m-note'>{v['estimate_note']}</div>", unsafe_allow_html=True)
-        if v["warnings"] or v["notice"]:
-            st.caption("Some automatic checks raised notes. They are listed under Technical Details.")
-    if v["per_set"]:
-        with st.expander("Measurements per Frame Set"):
-            st.table(_per_set_table(v))
-    _actions(svc, sess, RVW.summary_document(result, src), second_wall=second_wall)
-    _technical_result(v)
-
-
-def _render_failure(svc, sess, v):
-    _badge(v["label"], v["tone"])
-    st.caption(v["sentence"])
-    f = v["failure"]
-    st.error(f"{f['what']}" + (f" {f['next_step']}" if f["next_step"] else ""))
-    st.markdown("No dimension is reported, because nothing was accepted as a measurement.")
-    if v.get("three_view") is not None:
-        _render_three_view(v["three_view"])                              # the frame-level failures are shown, never hidden
-    fb = f.get("feedback")
-    if fb:
-        st.caption(f"Affected: {fb['affected']} · Suggested: {fb['action'] if fb['action'] else '—'} · Record again: {fb['record_again']}.")
-    r = f["retry"]
-    if r["kind"] == "fix":
-        for n, a in enumerate(f["actions"] or [r]):                       # the typed code decides the destination(s); the displayed advice is not parsed
-            st.button(a["label"], key=f"f8i_m_retry_fix_{n}", type="primary" if n == 0 else "secondary", on_click=_go, args=(sess, a["step"]))
-    elif not svc.measurement.gate_open(sess):
-        st.caption("Measuring is not available on this server at the moment, so there is nothing to retry yet.")
-    else:
-        st.button(r["label"], key="f8i_m_retry", type="primary", disabled=sess.measurement.running, on_click=_start, args=(svc, sess))
-    with st.expander("Technical Details"):
-        st.table([{"Code": t["code"], "Class": t["failure_class"], "Stage": t["stage"], "Message": t["message"]} for t in f["technical"]])
-        _table(v["provenance"])
-        _table(v.get("technical"))
-        _resource_use(v)
-    st.caption(v["disclaimer"])
-
-
-# ------------------------------------------------------------------ two walls
 def _accepted(r) -> bool:
     return r is not None and RVW.result_state(r) in (RVW.DONE_OK, RVW.DONE_WARN)
 
@@ -381,54 +322,86 @@ def _wall_result(svc, sess, wall):
         return svc.measurement.current(sess)
 
 
-def _wall_a_strip(svc, sess, src):
-    """Shown on the second wall's page: the first wall's saved result (never lost by anything that happens to Wall B) and its download."""
-    ra = _wall_result(svc, sess, "A")
-    if not _accepted(ra):
-        return
-    va = RVW.build_view(ra, src)
-    w, h = va["width"], va["height"]
-    st.success("Wall A measured · " + " · ".join(f"{lab} {d['cm_text']}" for lab, d in (("Room Width", w), ("Room Height", h)) if d))
-    with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions_a"):
-        doc = RVW.summary_document(ra, src)
-        if doc is not None:
-            st.download_button("Download Wall A Results", json.dumps(doc, indent=1).encode(), file_name="room_measurement_wall_a.json", mime="application/json", key="f8i_m_dl_a",
-                               icon=":material/download:", width="content", help="Numbers only. No video or frames are included.")
-        st.button("View Wall A", key="f8i_m_view_a", on_click=_view_wall, args=(sess, "A"))
+def _consistency(ra, rb):
+    c = RVW.room_consistency(ra, rb)
+    st.table(pd.DataFrame([{"Dimension": x["name"], "Standard deviation": _cm(x["sd_mm"], 2), "Frame sets used": f"{x['usable']} of {x['selected']}"} for x in c]).set_index("Dimension"))
+    st.caption(ROOM_SD_NOTE)
+    for names, x in (("Width and height", c[0]), ("Length", c[1])):
+        note = RVW.frame_set_note(x)
+        if note:
+            st.caption(f"{names}: {note}")
+
+
+def _keep_actual(sess, key, widget):
+    sess.actual_cm[key] = st.session_state[widget]
+
+
+def _validation(sess, dims) -> dict:
+    """The optional inputs (empty at first, kept with the room experiment) and the comparison for the valid ones.  Returns {dimension key: actual cm} of the valid entries."""
+    st.write(ACTUAL_INTRO)
+    valid = {}
+    for col, m in zip(st.columns(len(dims)), dims):
+        name = m["label"].replace("Room ", ""); widget = f"f8i_m_actual_{m['key']}_{sess.epoch}"
+        if widget not in st.session_state:
+            st.session_state[widget] = sess.actual_cm.get(m["key"])
+        with col:
+            value = st.number_input(f"Actual {name} (cm)", value=None, step=1.0, format="%.2f", key=widget, on_change=_keep_actual, args=(sess, m["key"], widget))
+            if value is not None and RVW.valid_actual(value) is None:
+                st.error(f"Actual {name.lower()} must be a number greater than 0 cm.")
+        if RVW.valid_actual(value) is not None:
+            valid[m["key"]] = float(value)
+    rows = RVW.validation_rows(dims, valid)
+    if rows:
+        st.table(pd.DataFrame([{"Dimension": r["name"], "Estimated (cm)": f"{r['estimated_cm']:.2f}", "Actual (cm)": f"{r['actual_cm']:.2f}",
+                                "Absolute Error (cm)": f"{r['absolute_error_cm']:.2f}", "Absolute Percentage Error (%)": f"{r['percentage_error']:.2f}"} for r in rows]).set_index("Dimension"))
+    return valid
 
 
 def render_room(svc, sess, ra, rb):
+    """Step 5.  The page header (heading, "Step 5" subtitle and workflow indicator) is drawn by the pages module."""
     src = (svc.calibration_context(sess) or {}).get("baseline_source")
-    rv = RVW.room_view(ra, rb, src)
-    st.markdown(f"<div class='f8m-title'>{rv['title']}</div>", unsafe_allow_html=True)
-    dims = rv["dimensions"]
-    cols = st.columns(max(len(dims), 1), gap="medium")
-    for col, m in zip(cols, dims):
-        _metric(col, m["label"], m["value"], f"From Wall {m['wall']}")
-    st.markdown(f"<div class='f8m-note'><b>{rv['limitations_title']}</b><br>{rv['limitations']}</div>", unsafe_allow_html=True)
-    if rv.get("wall_b_three_view") is not None:                                   # Wall B used three viewpoints: its approximate status and warnings are shown with the room dimensions
-        st.markdown("<div class='f8m-label'>Wall B (room length)</div>", unsafe_allow_html=True)
-        _render_three_view(dict(rv["wall_b_three_view"], limitations=""))
-    with st.expander("Measurements per Wall"):
-        st.table([{"Measurement": d["label"], "From": f"Wall {d['wall']}", "Value": d["value"]["cm_text_precise"]} for d in dims])     # Wall B's own height is never listed as a room dimension
-        st.caption("Room Width and Room Height come from Wall A; Room Length is the horizontal measurement of Wall B. Nothing is averaged.")
-    doc = RVW.room_summary_document(ra, rb, src)
+    dims = RVW.room_view(ra, rb, src)["dimensions"]
+    values = {m["key"]: _cm(m["value"]["mm"]) for m in dims}
+    with st.container(border=True, key="f8i_room_estimates"):
+        st.subheader(ROOM_SECTIONS[0], anchor=False)
+        for col, m in zip(st.columns(len(dims)), dims):
+            col.metric(m["label"], values[m["key"]], border=True)
+        with st.container(horizontal_alignment="center", key="f8i_room_schematic"):
+            st.image(FIG.room_result_svg(values["room_width"], values["room_length"], values["room_height"]), width=520)
+        st.caption(SCHEMATIC_NOTE, text_alignment="center")
+    with st.container(border=True, key="f8i_room_consistency"):
+        st.subheader(ROOM_SECTIONS[1], anchor=False)
+        _consistency(ra, rb)
+    with st.container(border=True, key="f8i_room_validation"):
+        st.subheader(ROOM_SECTIONS[2], anchor=False)
+        actual = _validation(sess, dims)
+    st.markdown(GT.RESULTS_LIMITATION)
+    doc = RVW.room_summary_document(ra, rb, src, actual_cm=actual)
     with st.container(horizontal=True, vertical_alignment="center", key="f8i_m_actions"):
         if doc is not None:
             st.download_button("Download Results", json.dumps(doc, indent=1).encode(), file_name="room_measurement_summary.json", mime="application/json", key="f8i_m_dl",
-                               type="primary", icon=":material/download:", width="content", help="Numbers only. No video or frames are included.")
-        st.button("Change Wall A Boundaries", key="f8i_m_change_a", icon=":material/edit:", on_click=_change_wall, args=(sess, "A"))
-        st.button("Change Wall B Boundaries", key="f8i_m_change_b", icon=":material/edit:", on_click=_change_wall, args=(sess, "B"))
+                               type="primary", icon=":material/download:", help="Numbers only. No video or frames are included.")
+        st.button("Review Width and Height Boundaries", key="f8i_m_change_a", icon=":material/edit:", on_click=_change_wall, args=(sess, "A"))
+        st.button("Review Length Boundaries", key="f8i_m_change_b", icon=":material/edit:", on_click=_change_wall, args=(sess, "B"))
         st.button("New Measurement", key="f8i_m_new", icon=":material/add:", on_click=_ask_new)
     if st.session_state.get("f8i_m_new_ask"):
-        st.warning("Start a new measurement? This deletes the calibration, uploaded videos, frames, boundaries and results of both walls. Download your results first if you want to keep them.")
+        st.warning("Start a new measurement? This deletes the calibration, uploaded videos, frames, boundaries and results of both measurements. Download your results first if you want to keep them.")
         c = st.columns(2)
         c[0].button("Yes, start a new measurement", key="f8i_m_new_yes", type="primary", width="stretch", on_click=_do_new, args=(svc, sess))
         c[1].button("Cancel", key="f8i_m_new_no", width="stretch", on_click=_cancel_new)
-    with st.expander("Technical Details"):
-        for name, v in (("Wall A (room width and height)", rv["wall_a"]), ("Wall B (room length)", rv["wall_b"])):
-            st.markdown(f"**{name}**")
-            _technical_body(v)
+
+
+def _expired_note(sess):
+    """Say which walls show a result whose uploaded videos are gone."""
+    walls = []
+    for w in ("A", "B"):
+        with sess.on_wall(w):
+            if sess.measurement.result is not None and sess.measurement.inputs_expired:
+                walls.append(W.WALL_HEADING[w])
+    if walls:
+        names = " and ".join(walls)
+        st.info(f"The uploaded videos of the {names} have expired. The result calculated from them is kept for this session. To recalculate or change boundaries, upload those "
+                "videos again and mark the boundaries again; new uploads replace that result.")
 
 
 # ------------------------------------------------------------------ the page
@@ -443,30 +416,29 @@ def render_measure(svc, sess):
         _running(svc, sess)
         return
     result = svc.measurement.current(sess)                # may discard a stale result (and add a note), so it runs before the notes are shown
-    if rec.notes:
-        st.session_state["f8i_m_recalc"] = True
+    noted = bool(rec.notes)
     for n in list(rec.notes):
         st.info(CHANGED_NOTE if "changed" in n or "discarded" in n else n)
     rec.notes.clear()
     second = sess.active_wall == "B"
     other = _wall_result(svc, sess, "A" if second else "B")
-    if _accepted(result) and _accepted(other):
-        render_room(svc, sess, *((other, result) if second else (result, other)))          # both walls measured: the room page
-        return
-    if second:
-        src = (svc.calibration_context(sess) or {}).get("baseline_source")
-        if _accepted(result):                                                              # Wall B is done but Wall A has no current result
-            st.info("Wall B was measured. Calculate Wall A again (its boundaries or videos changed) to see the room dimensions.")
-            st.button("View Wall A", key="f8i_m_view_a", on_click=_view_wall, args=(sess, "A"))
-            return
-        _wall_a_strip(svc, sess, src)
-    elif _accepted(result):
-        render_wall_a_done(svc, sess, result)                    # Step 1 of 2 only: not a final page
+    _expired_note(sess)
+    if _accepted(result):
+        if _accepted(other) and showing_room(sess, st.session_state):
+            render_room(svc, sess, *((other, result) if second else (result, other)))          # both measured: the room page
+        else:
+            render_result(svc, sess, result, other_accepted=_accepted(other))
         return
     if result is not None:
-        render_result(svc, sess, result)                  # a failed measurement: the actual reason and the way to fix it
+        _render_failure(svc, sess, result)               # the actual reason and the ways to continue
         return
-    rd = svc.measurement.readiness(sess)
-    st.markdown(f"<div class='f8m-title'>{'Calculate Room Length' if second else 'Calculate Wall Dimensions'}</div>", unsafe_allow_html=True)
-    _readiness(sess, rd, svc.calibration_context(sess))
-    _action(svc, sess, rd)
+    # nothing to show (for example the result was discarded because its inputs changed): back to Section 3.3, where the calculation is started
+    st.session_state.setdefault("f8i_msg", CHANGED_NOTE if noted else NO_RESULT_NOTE)
+    for step in ("frames", "room"):
+        try:
+            sess.go(step)
+        except Exception:
+            continue
+        st.rerun()
+    st.info(NO_RESULT_NOTE)
+    st.button("Go to the room videos", key="f8i_ms_room", on_click=_go, args=(sess, "room"))

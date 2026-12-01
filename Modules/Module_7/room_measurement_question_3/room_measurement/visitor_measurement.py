@@ -1,15 +1,15 @@
-"""Stage E2 (Module 7 Part 3, Phase 2B): general visitor measurement backend.
+"""General visitor measurement backend.
 
 A staged, resumable, UI-free workflow.  Every input comes from the caller (visitor calibration + baseline, four videos, annotations,
 confirmations).  This module reads NO original-room data: it does not import ``stage_c_integration`` / ``stage_e1_integration`` /
-``validation`` (those load the original annotations / ground truth), never opens the Phase 1 calibration, manifest, annotation seeds,
+``validation`` (those load the original annotations / ground truth), never opens the original-estimator calibration, manifest, annotation seeds,
 manual reference frames or saved poses, and holds no ground truth.
 
 Reused UNCHANGED (imports): calibration adapter (A), video validation + TemporaryVideoWorkspace (B), automatic frame selection and
-frame extraction (C), annotation backend (D), and the Phase 1 geometry (features.match_set, pose.build_dataset / estimate_pose,
+frame extraction, annotation backend, and the original-estimator geometry (features.match_set, pose.build_dataset / estimate_pose,
 geometry.*, measure.view_points / register_views / measure_wall).
 
-One deliberate orchestration difference (no Phase 1 file is changed): ``measure.reconstruct_geometry`` calls ``geometry.fit_floor_plane``
+One deliberate orchestration difference (no original-estimator file is changed): ``measure.reconstruct_geometry`` calls ``geometry.fit_floor_plane``
 with its default ``y_min = 2600`` px, which is only meaningful for 3840-px-tall frames.  ``fit_floor_plane`` already takes ``y_min``;
 ``_reconstruct_set`` mirrors ``reconstruct_geometry`` step for step and passes ``2600 * H / 3840`` (identical at 3840 rows).  A check reports
 when the height differs from 3840: the scaled floor region is an unvalidated assumption.
@@ -26,11 +26,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import sys
 import threading
 import time
-from dataclasses import dataclass, field, asdict, replace
+from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -48,7 +47,7 @@ REQUIRED_LINES = V.REQUIRED_LINES
 OPTIONAL_LINES = V.OPTIONAL_LINES
 ALL_LINES = V.ALL_PHASE1_LINES
 VIEW_KEYS = ("AL", "PL", "AR", "PR")
-PHASE1_FLOOR_ROW, PHASE1_FRAME_HEIGHT = 2600, 3840        # Phase 1 default row threshold for the floor region and the frame height it was written for
+PHASE1_FLOOR_ROW, PHASE1_FRAME_HEIGHT = 2600, 3840        # original-estimator default row threshold for the floor region and the frame height it was written for
 STAGES = ("created", "calibration_validated", "videos_validated", "frames_selected", "annotations_reviewed", "measured")
 ACCURACY_NOTE = "Checks establish input consistency and internal geometric consistency only; low residuals do not show that the physical dimensions are accurate. No uncertainty interval is claimed."
 CALIBRATION_FIELDS = ("K1", "D1", "K2", "D2", "image_size_wh", "capture_mode", "baseline_mm")
@@ -98,7 +97,7 @@ class QualityLimits:
     registration_bbox_fraction_warn: float = 0.15           # bounding box of the registration pairs / image area
     registration_bbox_fraction_fail: float = 0.03
     registration_min_cells_warn: int = 3                    # of a 3x3 grid
-    pose_yaw_range_warn_deg: float = 0.03                   # across leave-one-set-out poses (Stage C: 0.02-0.04 deg moved dimensions 15-30 mm)
+    pose_yaw_range_warn_deg: float = 0.03                   # across leave-one-set-out poses (frame selection: 0.02-0.04 deg moved dimensions 15-30 mm)
     pose_dimension_range_rel_warn: float = 0.005
     set_spread_rel_warn: float = 0.02                       # relative sd across frame sets (descriptive, NOT an uncertainty)
     max_dimension_mm: float = 100_000.0
@@ -223,13 +222,13 @@ def parse_video_input(d) -> tuple:
 
 
 def annotation_contract_problems(raw) -> list:
-    """Identity information every annotation must carry (Stage D checks the rest)."""
+    """Identity information every annotation must carry (annotation backend checks the rest)."""
     if not isinstance(raw, Mapping): return ["an annotation must be a mapping"]
     miss = [k for k in ANNOTATION_FIELDS if raw.get(k) is None or raw.get(k) == ""]
     return [f"missing required field(s): {', '.join(miss)}"] if miss else []
 
 
-# ------------------------------------------------------------------ Stage D evaluation + gate
+# ------------------------------------------------------------------ annotation backend evaluation + gate
 def _identity(raw, res, fps, idx, size_by_view, cal_size, set_index) -> dict:
     """Independent audit against the SERVER's frame: set / frame index / placement / camera / size / fingerprint.  Client fingerprints are never trusted."""
     md = res.metadata; vk = md.get("view_key")
@@ -244,7 +243,7 @@ def _identity(raw, res, fps, idx, size_by_view, cal_size, set_index) -> dict:
 
 
 def evaluate_set(raw_list: Sequence, frames: Mapping, fps: Mapping, idx: Mapping, cal, set_index: int, limits: V.AnnotationLimits) -> dict:
-    """Stage D on one set (no pose: annotation stereo consistency stays NOT_EVALUATED).  ``fps`` are the server's fingerprints of ``frames``."""
+    """Annotation backend on one set (no pose: annotation stereo consistency stays NOT_EVALUATED).  ``fps`` are the server's fingerprints of ``frames``."""
     raw_list = list(raw_list); sr = V.process_annotation_set(raw_list, frames, cal, limits, set_index=set_index, expected_frame_indices=idx, pose=None)
     size = {k: (int(f.shape[1]), int(f.shape[0])) for k, f in frames.items()}; entries = []
     for i, (raw, res) in enumerate(zip(raw_list, sr.annotations)):
@@ -266,7 +265,7 @@ def _ann_ctx(ev, e) -> dict:
 
 
 def gate_set(ev: dict, confirmations: Sequence[Confirmation]) -> dict:
-    """What may reach the Phase 1 geometry.  PASS -> allowed; WARNING -> only with an exactly matching explicit confirmation; FAIL -> blocked
+    """What may reach the original-estimator geometry.  PASS -> allowed; WARNING -> only with an exactly matching explicit confirmation; FAIL -> blocked
     (a confirmation cannot override it); NOT_EVALUATED annotation status -> blocked.  Returns usable lines, per-line decisions, failures,
     warnings and the confirmation requests still needed."""
     sr = ev["set_result"]; si = ev["set_index"]; by_name = _group(ev); decisions, usable, failures, warnings, applied, requests = {}, {}, [], [], [], []
@@ -325,7 +324,7 @@ def gate_set(ev: dict, confirmations: Sequence[Confirmation]) -> dict:
                 stereo_consistency={k: v.get("status") for k, v in sr.stereo_consistency.items()}, stereo_consistency_note="NOT_EVALUATED before pose estimation; evaluated after pose as 'stereo_consistency_post_pose'")
 
 
-# ------------------------------------------------------------------ geometry (Phase 1 functions; floor row scaled to the frame height)
+# ------------------------------------------------------------------ geometry (original-estimator functions; floor row scaled to the frame height)
 class _GeomError(Exception):
     def __init__(self, code, msg): super().__init__(msg); self.code = code
 
@@ -341,7 +340,7 @@ def _gate(cal, R, T, a, b):
 
 
 def _reconstruct_set(cal, R, T, F, rng, y_min, image_wh):
-    """Mirror of ``measure.reconstruct_geometry`` (same Phase 1 calls, same order) plus residual / coverage diagnostics; floor row threshold explicit."""
+    """Mirror of ``measure.reconstruct_geometry`` (same original-estimator calls, same order) plus residual / coverage diagnostics; floor row threshold explicit."""
     diag = {}; pts = {}
     for v, (a, b, mt) in (("view1", ("A1", "B1", "M1")), ("view2", ("A2", "B2", "M2"))):
         try: X, g, e1, e2, d = _gate(cal, R, T, F[a], F[b])
@@ -370,7 +369,7 @@ def _reconstruct_set(cal, R, T, F, rng, y_min, image_wh):
     W_, H_ = image_wh; xy = a1[pr] if pr else np.empty((0, 2))
     cov = dict(n_pairs=int(len(xy)), bbox_fraction=float((np.ptp(xy[:, 0]) * np.ptp(xy[:, 1])) / (W_ * H_)) if len(xy) > 1 else 0.0,
                cells_occupied=int(len({(min(int(x / W_ * 3), 2), min(int(y / H_ * 3), 2)) for x, y in xy})), cells_total=9,
-               note="coverage of ALL registration pairs in the placement-1 left image (inlier locations are not exposed by the Phase 1 registration)")
+               note="coverage of ALL registration pairs in the placement-1 left image (inlier locations are not exposed by the original estimator's registration)")
     return dict(f1=out["view1"], f2=out["view2"], R0=R0, t0=t0, registration=dict(rms_mm=rms, n_inliers=ni, n_pairs=nt), n_points=(len(X1), len(X2))), diag, cov
 
 
@@ -704,7 +703,7 @@ class VisitorMeasurementJob:
             if tilt > ql.floor_tilt_deg_warn: msgs.append(f"floor normal tilted {tilt:.0f} deg from the camera vertical"); st = V.worst([st, S.WARNING]) if st is not S.FAIL else st
             if min(off) < lo or max(off) > hi: msgs.append(f"camera height above the floor {min(off):.0f}-{max(off):.0f} mm is outside {lo:.0f}-{hi:.0f} mm"); st = V.worst([st, S.WARNING]) if st is not S.FAIL else st
             cs.append(check("floor_plane_plausibility", st, f"floor rms {max(rms):.1f} mm; " + ("; ".join(msgs) or "tilt and camera height plausible"), dict(rms_mm=max(rms), tilt_deg=tilt, camera_height_mm=[min(off), max(off)]), dict(rms_warn=ql.floor_rms_mm_warn, rms_fail=ql.floor_rms_mm_fail)))
-        cs.append(check("floor_region_assumption", S.PASS if wh[1] == PHASE1_FRAME_HEIGHT else S.WARNING, f"floor region = rows > {floor_row_threshold(wh[1]):.0f} px (Phase 1 value 2600 px scaled by height / 3840)" + ("" if wh[1] == PHASE1_FRAME_HEIGHT else "; the scaled floor region is unvalidated at this resolution"), floor_row_threshold(wh[1]), required=False))
+        cs.append(check("floor_region_assumption", S.PASS if wh[1] == PHASE1_FRAME_HEIGHT else S.WARNING, f"floor region = rows > {floor_row_threshold(wh[1]):.0f} px (original value 2600 px scaled by height / 3840)" + ("" if wh[1] == PHASE1_FRAME_HEIGHT else "; the scaled floor region is unvalidated at this resolution"), floor_row_threshold(wh[1]), required=False))
         ve = max(max(r["vertical_error_deg"]) for r in rows); sk = max(max(r["skew_mm"]) for r in rows)
         ang = [d.get("corner_ceilF_angle_deg") for g in gates for d in (g["reconstruction"] or {}).values() if isinstance(d, dict) and d.get("corner_ceilF_angle_deg") is not None]
         st = S.FAIL if (ve > ql.vertical_error_deg_fail or sk > ql.skew_mm_fail) else S.WARNING if (ve > ql.vertical_error_deg_warn or sk > ql.skew_mm_warn or (ang and min(ang) < ql.corner_ceiling_angle_deg_warn)) else S.PASS

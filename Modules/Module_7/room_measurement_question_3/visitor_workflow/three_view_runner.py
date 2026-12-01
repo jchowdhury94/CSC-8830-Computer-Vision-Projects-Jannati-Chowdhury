@@ -32,7 +32,7 @@ from room_measurement import three_view_wall_b as T                             
 WORKER = HERE / "three_view_worker.py"
 SLOTS = RV.ROOM_UPLOAD_SLOTS_3
 
-# Phase D.3: admission minimum for a three-viewpoint worker.  The shared default (1024 MB) is far below what this worker needs, so a container with, say, 1.5 GB free would START the
+# Admission minimum for a three-viewpoint worker.  The shared default (1024 MB) is far below what this worker needs, so a container with, say, 1.5 GB free would START the
 # job and have it stopped mid-run.  MEASURED on Streamlit Community Cloud (guarded diagnostic, synthetic images, one frame set at 2160 x 3840, six detections + five matches): worker peak RSS
 # 2418.1 MB.  2450 MB is that figure rounded up (the diagnostic's own worker cap).  It is a measurement of GENERATED images, not of real recordings, and three sets in one process were
 # not measured; the value is configurable (server environment ``F8_THREE_VIEW_MIN_MB``, 1024-8192) and may only RAISE a limit that the operator already set.
@@ -94,7 +94,8 @@ class Prepared:
 
 # Reused failure codes whose stock wording speaks of four videos, five frame sets or six boundaries: this method's own sentence is attached instead (the code is unchanged).
 _THREE_VIEW_WORDING = {
-    "TOO_FEW_USABLE_SETS": "Fewer than two frame sets have all four vertical wall corners marked. Mark the four vertical corners (left camera and right camera at the left end and at the right end of the wall) in at least two frame sets.",
+    "TOO_FEW_USABLE_SETS": ("Fewer than two frame sets have all required boundaries marked. Mark the four vertical corners (left camera and right camera at the left end and at the right end of the wall) "
+                            "in at least two frame sets; for the room width and height, also mark the right-camera ceiling line at both ends."),
     "UPLOAD_EXPIRED": "An uploaded video is no longer available because it expired. Upload the six room videos again.",
     "FRAMES_NOT_EXTRACTED": "The frame selection has not been confirmed, or a chosen frame has not been read yet. Go back and confirm the frames.",
     "ANNOTATION_MISSING": "A wall corner line is missing. Mark the four vertical wall corners in each frame set you want to use.",
@@ -176,7 +177,7 @@ def prepare(RR, wf, owner: str, contract, cal, sources: dict, limits=None, min_u
         add(RR.Code.JOB_TOO_LARGE, f"frames of {wh[0]} x {wh[1]} px exceed the per-frame limit")
     usable = wf.usable_sets(); excluded = [i for i in range(wf.n_sets) if i not in usable]
     if len(usable) < min_usable:
-        add(RR.Code.TOO_FEW_USABLE_SETS, f"{len(usable)} of {wf.n_sets} frame sets have all four vertical corners marked; at least {min_usable} are needed")
+        add(RR.Code.TOO_FEW_USABLE_SETS, f"{len(usable)} of {wf.n_sets} frame sets have all required boundaries marked ({', '.join(wf.required_lines)}); at least {min_usable} are needed")
     ws_root = Path(wf.ws.path).resolve(); frames, key_list = [], []
     for i in usable:
         fs = {}
@@ -206,7 +207,7 @@ def prepare(RR, wf, owner: str, contract, cal, sources: dict, limits=None, min_u
         except T.ThreeViewError as e:
             add(RR.Code.ANNOTATION_INVALID if not e.code.endswith("MISSING") else RR.Code.ANNOTATION_MISSING, e.message)
     meta = dict(calibration=dict(calibration_id=params["calibration_id"], baseline_mm=params["baseline_mm"], image_size_wh=list(wh), capture_mode=params.get("capture_mode")), videos=vids,
-                frame_sets={str(i): dict(wf.sets[i]) for i in key_list}, source_sets=list(key_list), excluded_sets=list(excluded))
+                frame_sets={str(i): dict(wf.sets[i]) for i in key_list}, source_sets=list(key_list), excluded_sets=list(excluded), require_height=bool(getattr(wf, "require_height", False)))
     if fails:
         return Prepared(None, fails, meta)
     return Prepared(StagedRequest(RF.owner_digest(owner), params, tuple(frames)), [], meta, doc, tuple(key_list))
@@ -226,7 +227,7 @@ def run(RR, wf, owner: str, contract, cal, sources: dict, limits=None, *, config
             f = retention.acquire(sources, max_s=limits.timeout_s + 180.0)
             if f is not None:
                 return TVR.failed(meta, [f], seconds=time.monotonic() - t0)
-        if limits.max_tree_rss_mb < limits.min_tree_rss_mb:                            # Phase D.3: a ceiling below the three-viewpoint minimum would otherwise be admitted with a grant the worker cannot live in
+        if limits.max_tree_rss_mb < limits.min_tree_rss_mb:                            # A ceiling below the three-viewpoint minimum would otherwise be admitted with a grant the worker cannot live in
             f = RR.failure(RR.Code.INSUFFICIENT_MEMORY, f"the configured memory ceiling ({limits.max_tree_rss_mb:.0f} MB) is below the {limits.min_tree_rss_mb:.0f} MB this measurement needs; nothing was started",
                            stage="admission", minimum_mb=limits.min_tree_rss_mb, ceiling_mb=limits.max_tree_rss_mb)
             f["visitor_message"] = ("This server is set up with less memory than measuring three viewpoints needs. Nothing was started and nothing was concluded about your room; "

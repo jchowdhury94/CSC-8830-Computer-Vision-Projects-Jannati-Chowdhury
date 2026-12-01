@@ -1,4 +1,4 @@
-"""Stage F7 (Module 7 Part 3, Phase 2B): guided visitor CALIBRATION wizard -- presentation-independent core (NO Streamlit import).
+"""Guided visitor CALIBRATION wizard -- presentation-independent core (NO Streamlit import).
 
 Checkerboard calibration from two videos (left / right camera), classical computer vision only:
 
@@ -7,7 +7,7 @@ Checkerboard calibration from two videos (left / right camera), classical comput
     -> board-still frames only (so a small sync error does not matter), diverse board poses
     -> corner-ordering verification by epipolar geometry (``user_calibration.resolve_pair_orderings``)
     -> ``user_calibration.calibrate_stereo`` (cv2.calibrateCamera per camera + cv2.stereoCalibrateExtended)
-    -> quality assessment (GOOD / QUESTIONABLE / FAILED) -> the Stage A input contract (K1, D1, K2, D2, image_size_wh, capture_mode, baseline_mm).
+    -> quality assessment (GOOD / QUESTIONABLE / FAILED) -> the calibration adapter input contract (K1, D1, K2, D2, image_size_wh, capture_mode, baseline_mm).
 
 Nothing here is a new calibration algorithm: the solve, the corner detection and the ordering check are the existing Module 7 visitor-calibration
 functions.  The new parts are video frame extraction, offset estimation, still/diverse pair selection and the wizard state machine.
@@ -40,7 +40,7 @@ from stereo_measure import calibration_wizard as wiz, user_calibration as uc    
 
 STEPS = ("Instructions", "Cameras & Checkerboard", "Upload Calibration Videos", "Process Calibration", "Quality Assessment", "Accept or Discard")
 GOOD, QUESTIONABLE, FAILED = "GOOD", "QUESTIONABLE", "FAILED"
-LIMITS = VV.VideoLimits(min_duration_s=10.0)          # Stage B limits (200 MB, 120 s maximum) plus a 10 s minimum: a pose sweep needs time
+LIMITS = VV.VideoLimits(min_duration_s=10.0)          # Video validation limits (200 MB, 120 s maximum) plus a 10 s minimum: a pose sweep needs time
 STRIDE = 5                                            # a detection attempt every 5th frame (~0.17 s at 30 fps)
 MAX_PAIRS = 30
 MIN_PAIRS = uc.MIN_VALID_PAIRS
@@ -169,7 +169,7 @@ def calibrate_from_detections(left: dict, right: dict, settings: Mapping, progre
     keep = [i for i, p in enumerate(res["pairs"]) if p["status"] == "ok"]; out["pairs_used"] = len(keep); out["pairs_discarded"] = len(pairs) - len(keep)
     out["pair_frames"] = [(pr["pairs"][i][0]["frame"], pr["pairs"][i][1]["frame"]) for i in keep]
     if len(keep) < MIN_PAIRS: out["error"] = f"Only {len(keep)} board poses could be matched reliably between the two cameras; at least {MIN_PAIRS} are needed."; return out
-    obs_left, obs_right = [pairs[i][0] for i in keep], [res["pairs"][i]["right_corners"] for i in keep]   # F8.29: the exact corner sets the solver receives (right = order-corrected)
+    obs_left, obs_right = [pairs[i][0] for i in keep], [res["pairs"][i]["right_corners"] for i in keep]   # The exact corner sets the solver receives (right = order-corrected)
     try:
         model = uc.calibrate_stereo(obs_left, obs_right, pattern, sq, left["size"], right["size"], pair_ids=[i + 1 for i in keep])
     except (uc.CalibrationFailed, ValueError) as e: out["error"] = f"The calibration solver failed: {e}"; return out
@@ -177,7 +177,7 @@ def calibrate_from_detections(left: dict, right: dict, settings: Mapping, progre
 
 
 def contract_from_model(model: Mapping, baseline_mm: float | None = None) -> dict:
-    """Stage A input contract from a calibration model.  The baseline is the visitor's measured one if given, else the calibrated |T| (metric: the board's square size is known)."""
+    """Calibration adapter input contract from a calibration model.  The baseline is the visitor's measured one if given, else the calibrated |T| (metric: the board's square size is known)."""
     def d5(D):
         D = np.asarray(D, float).reshape(-1); return (D.tolist() + [0.0] * 5)[:5]
     w, h = model["image_size_left"]
@@ -366,7 +366,7 @@ class CalibrationWizard:
         return a["level"] == GOOD or (a["level"] == QUESTIONABLE and self.acknowledged)
 
     def accept(self) -> dict:
-        """The visitor's explicit acceptance.  Returns the Stage A input contract.  FAILED -> never; QUESTIONABLE -> needs acknowledgement."""
+        """The visitor's explicit acceptance.  Returns the calibration adapter input contract.  FAILED -> never; QUESTIONABLE -> needs acknowledgement."""
         a = self.assessment()
         if a is None: raise WizardError("there is no calibration to accept")
         if a["level"] == FAILED: raise WizardError("a failed calibration cannot be accepted")

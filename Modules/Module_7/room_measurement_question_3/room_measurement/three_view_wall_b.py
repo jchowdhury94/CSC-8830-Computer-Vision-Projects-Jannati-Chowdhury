@@ -1,15 +1,18 @@
 """Three-viewpoint Wall B (room length) reconstruction -- isolated, no Streamlit, no I/O except reading the videos it is told to read.
 
-Ported from the validated offline experiment (scratchpad ``common.py`` / ``recon.py`` / ``base.py``).  The mathematics is unchanged and uses the existing Method J
+Ported from the validated offline experiment.  The mathematics is unchanged and uses the existing Method J
 primitives (``features.match_set``, ``pose.fit_A_guarded``, ``geometry.*``, ``measure.view_points``) WITHOUT modifying them:
 
     1. per viewpoint v in (1, 2, 3): an independent stereo pose (R, T) from that viewpoint's Air<->Pro matches, with the baseline FIXED to the accepted value;
     2. triangulate each viewpoint's stereo matches and fit its floor plane (robust IRLS on the points in the lower part of the left image);
     3. register V1 -> V2 and V3 -> V2 with the seeded RANSAC rigid fit on cross-view (Air<->Air) matches that have stereo 3D in both views;
     4. V1's LEFT bottom wall corner and V3's RIGHT bottom wall corner = intersection of the two back-projected vertical-edge planes (Air + Pro) with that viewpoint's floor;
-    5. both corners are moved into the V2 frame and Wall B's length is their 3D distance.
+    5. both corners are moved into the V2 frame and Wall B's length is their 3D distance;
+    6. (addition, used when the wall also gives the room height) at V1 and V3, the right-camera ray through the intersection of the right-camera vertical corner line and the
+       right-camera ceiling line meets the vertical through that viewpoint's own bottom corner (``geometry.top_point_on_vertical``, as in the two-viewpoint method); the frame height
+       is the mean of the two ends.  Steps 1-5 and the length are unchanged by it.
 
-What is deliberately NOT here (Phase B, step 2): numerical pass/warn/fail gates.  This module reports the metrics a gate would need (``metrics`` in every frame result) and raises
+What is deliberately NOT here: numerical pass/warn/fail gates.  This module reports the metrics a gate would need (``metrics`` in every frame result) and raises
 ``ThreeViewError`` only for STRUCTURAL problems (wrong calibration/resolution, missing or malformed annotations, too few registration pairs).  Quality classification is a later, separately
 approved step.
 
@@ -21,7 +24,7 @@ V2's horizontal (ceiling/wall) annotation is part of the annotation schema and i
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Mapping
 
 import cv2
@@ -32,7 +35,7 @@ from .visitor_method_j_adapter import VisitorCalibrationContext
 
 ANNOTATION_SCHEMA = "wall_b_three_viewpoint_annotations.v1"
 VIEWPOINTS = (1, 2, 3)
-FLOOR_ROW_REFERENCE = (2600, 3840)         # the Phase 1 floor-row threshold (2600 px) at the 3840 px frame height it was chosen for; scaled to other heights (an unvalidated assumption, as in Method J)
+FLOOR_ROW_REFERENCE = (2600, 3840)         # the original-estimator floor-row threshold (2600 px) at the 3840 px frame height it was chosen for; scaled to other heights (an unvalidated assumption, as in Method J)
 REG_PAIRS = ((1, 2), (3, 2))               # (moving viewpoint, reference viewpoint): V1 -> V2 and V3 -> V2
 MIN_REG_PAIRS = 6                          # structural minimum of cross-view pairs with stereo 3D in both views (as in the reference); not a quality threshold
 GRID = 4                                   # coverage grid (GRID x GRID cells of the left image) used only for reporting
@@ -81,7 +84,7 @@ def calibration_from_contract(contract: Mapping) -> C.StereoCalibration:
 
 
 def floor_y_min(cal: C.StereoCalibration) -> float:
-    """Left-image row above which points count as floor, scaled from the Phase 1 value to the calibration frame height (2600 px at 3840 px: unchanged for the original recordings)."""
+    """Left-image row above which points count as floor, scaled from the original-estimator value to the calibration frame height (2600 px at 3840 px: unchanged for the original recordings)."""
     return FLOOR_ROW_REFERENCE[0] * (cal.image_size[1] / FLOOR_ROW_REFERENCE[1])
 
 
@@ -270,6 +273,24 @@ def corner(cal, p, floor, ann: Annotations, v, frame):
     return B, float(np.degrees(np.arccos(min(1.0, abs(float(u @ floor[0]))))))
 
 
+def end_height(cal, p, floor, B, ann: Annotations, v, frame) -> dict:
+    """Wall height at end viewpoint ``v`` (1 or 3), entirely in that viewpoint's own left-camera frame: its pose ``p``, its floor plane and its bottom corner ``B`` (from ``corner``).
+    The upper corner is the intersection of the right-camera vertical corner line and the right-camera ceiling / wall line, as in the two-viewpoint ``measure.measure_wall``
+    (top_variant 0).  Both lines are UNDISTORTED-pixel homogeneous lines (``_h_line``) and ``geometry.top_point_on_vertical`` takes an undistorted pixel.
+    Returns dict(status, height_mm, skew_mm, reason); nothing is invented when the line is missing or the geometry is degenerate."""
+    if not ann.has(v, frame, "right", "horizontal"):
+        return dict(status="unavailable", height_mm=None, skew_mm=None, reason="the right-camera ceiling line was not marked")
+    lP = _h_line(cal, ann.get(v, frame, "right", "vertical"), "right"); lC = _h_line(cal, ann.get(v, frame, "right", "horizontal"), "right")
+    top = np.cross(lP, lC)
+    if not np.isfinite(top).all() or abs(top[2]) < 1e-12 * max(1.0, float(np.abs(top[:2]).max())):
+        return dict(status="unavailable", height_mm=None, skew_mm=None, reason="the ceiling line does not cross the vertical corner line in the image")
+    R_, T_ = G.pose_from_params(p, cal.baseline_mm)
+    H, skew = G.top_point_on_vertical(cal, R_, T_, top[:2] / top[2], np.asarray(B, float), np.asarray(floor[0], float))
+    if not (np.isfinite(H) and H > 0):
+        return dict(status="unavailable", height_mm=None, skew_mm=None, reason="the reconstructed upper corner is not above the floor")
+    return dict(status="available", height_mm=float(H), skew_mm=float(skew), reason=None)
+
+
 def _angle(a, b) -> float:
     return float(np.degrees(np.arccos(min(1.0, abs(float(a @ b))))))
 
@@ -295,8 +316,12 @@ def reconstruct_frame(cal: C.StereoCalibration, match_sets: Mapping, ann: Annota
     if n3r @ n2 < 0: n3r, d3r = -n3r, -d3r
     dv = B3r - B1r
     def reg_report(r): return dict(n_inliers=r["ni"], n_pairs=r["nt"], inlier_fraction=r["ni"] / max(r["nt"], 1), rms_mm=r["rms"], rot_deg=r["rot_deg"], coverage_a=r["coverage_left_a"], coverage_b=r["coverage_left_b"], spread=r["spread"])
+    ends = {v: end_height(cal, pose_p[v], fl[v], B, ann, v, frame) for v, B in ((1, B1), (3, B3))}          # height: an addition; nothing above is changed by it
+    hv = [e["height_mm"] for e in ends.values() if e["status"] == "available"]
+    height = dict(status="available" if hv else "unavailable", height_mm=float(np.mean(hv)) if hv else None, ends_used=[v for v, e in ends.items() if e["status"] == "available"],
+                  per_end={str(v): e for v, e in ends.items()}, reason=None if hv else "; ".join(f"viewpoint {v}: {e['reason']}" for v, e in ends.items()))
     return dict(
-        frame=int(frame), length_mm=L, corner_v1_in_v2=B1r.tolist(), corner_v3_in_v2=B3r.tolist(),
+        frame=int(frame), length_mm=L, corner_v1_in_v2=B1r.tolist(), corner_v3_in_v2=B3r.tolist(), height=height,
         metrics=dict(
             pose={v: pose_d[v] for v in VIEWPOINTS}, reg_v1_v2=reg_report(r12), reg_v3_v2=reg_report(r32), floor=fq,
             floor_consistency=dict(ang_v1_v2_deg=_angle(n1r, n2), ang_v3_v2_deg=_angle(n3r, n2), ang_v1_v3_deg=_angle(n1r, n3r), offset_v1_v2_mm=float(d1r - fl[2][1]), offset_v3_v2_mm=float(d3r - fl[2][1])),
@@ -321,8 +346,25 @@ def reconstruct(cal: C.StereoCalibration, match_sets_by_frame: Mapping, ann: Ann
             r = Q.failed_frame(f, "RECONSTRUCTION_FAILED", f"The reconstruction could not be completed ({type(e).__name__}).")
         per.append(r)
     agg = Q.aggregate(per, cfg.thresholds)
+    height = aggregate_height(per, agg, cfg.thresholds)
     return dict(method="three_viewpoint_wall_b", n_viewpoints=3, frames=frames, per_frame=per, quality=agg, length_mm=agg["length_mm"], length_spread_mm=agg["length_spread_mm"],
-                thresholds_note="Provisional engineering checks, not validated accuracy guarantees.")
+                height_mm=height["height_mm"], height=height, thresholds_note="Provisional engineering checks, not validated accuracy guarantees.")
+
+
+def aggregate_height(per_frame: list, agg: dict, thr: Q.QualityThresholds = Q.DEFAULT_THRESHOLDS) -> dict:
+    """Wall height = mean of the per-frame-set heights of the USABLE frame sets that produced one, with the same minimum number of frame sets as the length
+    (``min_usable_frames``).  Otherwise unavailable, with the reason.  Frame sets that failed are never used."""
+    usable = [r for r in per_frame if r["quality"]["status"] != Q.FAILED]
+    hs = [(r["frame"], r["height"]["height_mm"]) for r in usable if (r.get("height") or {}).get("status") == "available"]
+    if agg.get("length_mm") is None:
+        return dict(status="unavailable", height_mm=None, n_frame_sets=len(hs), frame_sets=[k for k, _ in hs], spread_mm=None, reason="the wall could not be reconstructed")
+    if len(hs) < thr.min_usable_frames:
+        reasons = sorted({(r.get("height") or {}).get("reason") for r in usable if (r.get("height") or {}).get("status") != "available"} - {None})
+        return dict(status="unavailable", height_mm=None, n_frame_sets=len(hs), frame_sets=[k for k, _ in hs], spread_mm=None,
+                    reason=f"only {len(hs)} usable frame set(s) gave a height; at least {thr.min_usable_frames} are needed" + (f" ({'; '.join(reasons)})" if reasons else ""))
+    H = np.array([h for _, h in hs])
+    return dict(status="available", height_mm=float(H.mean()), n_frame_sets=len(hs), frame_sets=[k for k, _ in hs],
+                spread_mm=dict(min=float(H.min()), max=float(H.max()), range=float(np.ptp(H))), reason=None)
 
 
 def measure_from_grays(cal: C.StereoCalibration, gray_of: Callable, keys, ann: Annotations, cfg: ThreeViewConfig = ThreeViewConfig(), log: Callable = lambda *a: None) -> dict:

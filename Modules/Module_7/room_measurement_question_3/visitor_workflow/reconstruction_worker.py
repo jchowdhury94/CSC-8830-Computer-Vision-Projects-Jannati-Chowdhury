@@ -1,4 +1,4 @@
-"""F8.31C-1: the SANDBOXED reconstruction worker (no Streamlit import).  Runs as ``python -I reconstruction_worker.py <job_dir>``.
+"""The SANDBOXED reconstruction worker (no Streamlit import).  Runs as ``python -I reconstruction_worker.py <job_dir>``.
 
 It reads ONLY the job directory the parent staged (``request.json`` and ``frames/*.png``, copied byte for byte from the visitor's own extracted frames),
 and writes ONLY ``result.json`` in it.  It never reads a video, never decodes more than one frame set at a time, and never touches any other path.
@@ -94,7 +94,7 @@ def run_job(job_dir, *, match_set=None, evaluate=None) -> dict:
 
 
 def _start_watchdog(limits: dict):
-    """F8.31C-1C: a daemon thread that checks this process's OWN peak RSS (the kernel's high-water mark, so a spike between two checks cannot be missed) every
+    """A daemon thread that checks this process's OWN peak RSS (the kernel's high-water mark, so a spike between two checks cannot be missed) every
     ``watchdog_s`` seconds and stops the process with ``exit_code`` the moment it passes the ceiling the parent granted.  It reads one number and changes nothing in the
     computation; it supplements, and does not replace, the parent's sampling.  No-op when the platform cannot report peak RSS or no ceiling was granted."""
     try:

@@ -1,4 +1,4 @@
-"""Stage F8.31B: visitor frame selection and wall-boundary annotation for the four room videos (NO Streamlit import, NO reconstruction).
+"""Visitor frame selection and wall-boundary annotation for the four room videos (NO Streamlit import, NO reconstruction).
 
 What the ORIGINAL Method J experiment took as input (audited from ``room_measurement/frames.py``, ``lines.py``, ``measure.py``, ``pipeline.py``,
 ``config/frame_manifest.json`` and ``config/wall_boundary_annotations.json``):
@@ -14,7 +14,7 @@ What the ORIGINAL Method J experiment took as input (audited from ``room_measure
   entries are therefore not eight clicks, and Method J needs six.  Floor geometry and viewpoint registration are computed, never annotated.
 
 This module reproduces the MANUAL part in the browser with components that already exist: the frame choice with an explicit right-minus-left offset per pair,
-and, for each boundary, TWO clicks that become a seed line which ``visitor_annotations.process_annotation`` (Stage D) refines with the unchanged Method J
+and, for each boundary, TWO clicks that become a seed line which ``visitor_annotations.process_annotation`` (annotation backend) refines with the unchanged Method J
 functions ``lines.edge_points`` and ``lines.fit_line``.  Differences from the owner's hand-typed seeds (search half-window, polarity, tracking method) are listed
 in the plan and returned by ``METHOD_J_INPUT_NOTES``.
 
@@ -63,23 +63,23 @@ NOT_REQUESTED_LINES = tuple(V.OPTIONAL_LINES)          # PL_ceilS, PR_ceilS: use
 DEFAULT_SETS, MIN_SETS = 5, 2                          # the original experiment used five frame sets
 ORIGINAL_WINDOW_FRAMES = 15                            # "sharpest frame within +-15 frames of 20/40/60/80 %"
 COORDINATE_SPACE = "distorted_full"
-SEED_SET = 0                                            # F8.31D-6: the sharpest frame (original set 0) of each camera view carries the visitor's six seed lines
+SEED_SET = 0                                            # The sharpest frame (original set 0) of each camera view carries the visitor's six seed lines
 MIN_USABLE_SETS = MIN_SETS      # LEGACY, opt-in only (ReconstructionLimits(min_usable_sets=...)); the visitor default is STRICT (all five sets), like the original experiment.                              # fewer refined frame sets than this is a clear failure (the original used five; a floor of two is the workflow's own minimum)
 
-# F8.31D-6: how the ORIGINAL per-line refinement settings (config/wall_boundary_annotations.json) map onto visitor boundaries.  Read from the original file, never imported from it:
-# every entry says what was generalised and what was NOT.  ``search_half_window_px`` is the only setting that is applied (ceilF); the rest keep the validated Stage D defaults.
+# How the ORIGINAL per-line refinement settings (config/wall_boundary_annotations.json) map onto visitor boundaries.  Read from the original file, never imported from it:
+# every entry says what was generalised and what was NOT.  ``search_half_window_px`` is the only setting that is applied (ceilF); the rest keep the validated annotation backend defaults.
 ORIGINAL_REFINEMENT_MAP = {
     "corner": dict(
         search_half_window_px=None,
         why="Original corner half-windows were 45 px (viewpoint 1 seeds, read visually) and 10 px (viewpoint 2 seeds, from a Hough-style scan, tracked in two passes): they encode how "
-            "accurate each hand-typed seed was, not a property of a wall corner, so no single value generalises. The Stage D default is kept."),
+            "accurate each hand-typed seed was, not a property of a wall corner, so no single value generalises. The annotation backend default is kept."),
     "ceilF": dict(
         search_half_window_px=30,
         why="Both original ceiling/front-wall seeds used the same method (edge_pts) with half-windows of 30 px and 28 px; 30 px is applied to this boundary type only."),
 }
 NOT_GENERALISED_SETTINGS = (
-    "Edge polarity (`sign`): +1/-1 depended on which side of the edge was brighter in the owner's room (corners: +1, +1, -1, -1; ceiling: -1, -1), so it is inferred by Stage D, not copied.",
-    "Tracking method: the original used single-pass `edge_pts` for viewpoint-1 lines and two-pass `track2` for viewpoint-2 corners; Stage D always does a wide pass then a narrow (6 px) pass around the fit, "
+    "Edge polarity (`sign`): +1/-1 depended on which side of the edge was brighter in the owner's room (corners: +1, +1, -1, -1; ceiling: -1, -1), so it is inferred by the annotation backend, not copied.",
+    "Tracking method: the original used single-pass `edge_pts` for viewpoint-1 lines and two-pass `track2` for viewpoint-2 corners; the annotation backend always does a wide pass then a narrow (6 px) pass around the fit, "
     "which is the `track2` idea applied to every boundary.",
     "Seed position, slope and span: room-specific pixel values; the visitor's two clicks replace them.",
 )
@@ -91,8 +91,8 @@ METHOD_J_INPUT_NOTES = (
     "Original: left and right frames are not timestamp-synchronised (right minus left index differed from set to set); a static scene and a rigid rig are assumed.",
     "Original: six boundary lines are used by Method J (top_variant 0); the ceiling/side-wall lines of the original file are not read, so they are not requested.",
     "Original: boundary seeds were typed by the owner once per camera view (position, slope, span, search half-window, edge polarity, tracking method) and applied to all frame sets.",
-    "Browser: two clicks per boundary give the seed line and extent; the search half-window and polarity are the existing Stage D defaults (inferred, not hand-tuned) and the "
-    "tracking method is Stage D's two-pass edge search.  These are the same Method J functions, driven by different seed parameters.",
+    "Browser: two clicks per boundary give the seed line and extent; the search half-window and polarity are the existing annotation backend defaults (inferred, not hand-tuned) and the "
+    "tracking method is the annotation backend's two-pass edge search.  These are the same Method J functions, driven by different seed parameters.",
 )
 
 
@@ -224,8 +224,9 @@ class AnnState:
     acknowledged_codes: tuple = ()
     frame_fingerprint: str | None = None
     frame_index: int | None = None
-    auto: bool = False                               # F8.31D-6: accepted by the automatic seed propagation (warnings were recorded, not asked about)
+    auto: bool = False                               # Accepted by the automatic seed propagation (warnings were recorded, not asked about)
     error: str | None = None                         # why an automatic refinement could not run at all (no frame, bad point)
+    confirmed: bool = False                          # (frame set 1 only) the visitor accepted these two points; any change to them clears it
 
 
 class _LRU(OrderedDict):
@@ -552,7 +553,7 @@ class RoomFrameWorkflow:
         return self.ann.setdefault((i, line), AnnState())
 
     def _fresh(self, st: AnnState):
-        st.revision += 1; st.result = None; st.accepted = False; st.acknowledged_codes = ()
+        st.revision += 1; st.result = None; st.accepted = False; st.acknowledged_codes = (); st.confirmed = False
 
     def _check_point(self, x, y):
         W, H = (int(v) for v in self.cal.image_size)
@@ -597,7 +598,7 @@ class RoomFrameWorkflow:
         return self._ctx[key]
 
     def refine(self, i: int, line: str):
-        """Run the existing Stage D refinement (the unchanged Method J ``edge_points`` + ``fit_line``) on this boundary's two points.  Returns the ``AnnotationResult``."""
+        """Run the existing annotation backend refinement (the unchanged Method J ``edge_points`` + ``fit_line``) on this boundary's two points.  Returns the ``AnnotationResult``."""
         st = self.state(i, line)
         if len(st.points) != 2:
             raise WorkflowError("Place two points on the boundary first.")
@@ -614,7 +615,7 @@ class RoomFrameWorkflow:
 
     @staticmethod
     def limits_for(line: str):
-        """Stage D limits for this boundary: the validated defaults, with the ORIGINAL half-window where ``ORIGINAL_REFINEMENT_MAP`` generalises one.  Nothing else is changed."""
+        """Annotation backend limits for this boundary: the validated defaults, with the ORIGINAL half-window where ``ORIGINAL_REFINEMENT_MAP`` generalises one.  Nothing else is changed."""
         w = ORIGINAL_REFINEMENT_MAP[line.split("_")[1]]["search_half_window_px"]
         return V.DEFAULT_LIMITS if w is None else replace(V.DEFAULT_LIMITS, search_half_window_px=int(w))
 
@@ -652,7 +653,7 @@ class RoomFrameWorkflow:
                 out[i] = str(e)
         return out
 
-    # ---- F8.31D-6: automatic frames, six seeds, automatic propagation ---------------------------------------
+    # ---- automatic frames, six seeds, automatic propagation ---------------------------------------
     def auto_select(self) -> int:
         """Step 1 of the visitor flow: the original rule for BOTH viewpoints (five sets, an independent index per video), the pairs confirmed by this automatic procedure (the visitor
         may look at them or change them, but is not asked to accept each one), then the full-resolution frames are extracted.  Raises ``WorkflowError`` with the reason; no index is invented."""
@@ -675,6 +676,36 @@ class RoomFrameWorkflow:
     def seeds_complete(self) -> bool:
         return all(len(self.seed_points(n)) == 2 for n in REQUIRED_LINES)
 
+    def seed_problem(self, line: str) -> str | None:
+        """None when the two points of this boundary can be accepted; otherwise what has to be corrected.  These are the checks the unchanged refinement itself makes on the two
+        clicked points before it searches for an edge (same limits, same functions), so a line refused here could never have been refined or used."""
+        pts = self.seed_points(line)
+        if len(pts) != 2:
+            return "Select two points."
+        camera = V.VIEW_PLACEMENT[line[:2]][1]; kind = line.split("_")[1]; limits = self.limits_for(line)
+        K, D = ((self.cal.K_left, self.cal.D_left) if camera == "left" else (self.cal.K_right, self.cal.D_right))
+        dist = np.array(pts, float); und = V.G.undistort_pixels(dist, K, D)
+        if min(np.linalg.norm(dist[0] - dist[1]), np.linalg.norm(und[0] - und[1])) < limits.min_endpoint_separation_px or np.linalg.norm(und[0] - und[1]) < limits.min_length_px:
+            return "The two points are too close together. Move one point farther along the boundary."
+        if V._orientation_issues(V.line_from_points(*und), kind, limits):
+            return ("These points do not follow a vertical wall corner. Place both points on the same near-vertical corner edge." if kind == "corner"
+                    else "These points do not follow the ceiling–wall boundary. Place both points on the same near-horizontal edge.")
+        return None
+
+    def seed_confirm(self, line: str):
+        """The visitor accepts this boundary's two points.  Nothing is refined here; changing a point clears the acceptance."""
+        why = self.seed_problem(line)
+        if why:
+            raise WorkflowError(why)
+        self.ann[(SEED_SET, line)].confirmed = True
+
+    def seed_confirmed(self, line: str) -> bool:
+        st = self.ann.get((SEED_SET, line))
+        return bool(st is not None and st.confirmed and len(st.points) == 2)
+
+    def seeds_confirmed(self) -> bool:
+        return all(self.seed_confirmed(n) for n in REQUIRED_LINES)
+
     def seed_click(self, line: str, x: float, y: float) -> str:
         msg = self.click(SEED_SET, line, x, y); self._clear_derived(line); return msg
 
@@ -682,16 +713,16 @@ class RoomFrameWorkflow:
         self.clear_points(SEED_SET, line); self._clear_derived(line)
 
     def seed_set(self, line: str, points):
-        """F8.31F: the visitor CONFIRMED two points (a suggested line they accepted).  Same storage and invalidation as two clicks: nothing is refined or accepted here."""
+        """The visitor CONFIRMED two points (a suggested line they accepted).  Same storage and invalidation as two clicks: nothing is refined or accepted here."""
         self.set_points(SEED_SET, line, points); self._clear_derived(line)
 
     def seeds_reopen(self):
-        """F8.31F: the visitor wants to review or change the boundaries.  The six seeds are kept; every derived refinement (sets 2..5) is dropped so the boundaries are applied again."""
+        """The visitor wants to review or change the boundaries.  The six seeds are kept; every derived refinement (sets 2..5) is dropped so the boundaries are applied again."""
         for line in REQUIRED_LINES:
             self._clear_derived(line)
 
     def reopen_boundary(self, line: str):
-        """F8.31G: the visitor wants to correct ONE boundary (for example one that could not be refined).  Its two points are kept so they can be seen and replaced; its refinement
+        """The visitor wants to correct ONE boundary (for example one that could not be refined).  Its two points are kept so they can be seen and replaced; its refinement
         results in every set are dropped.  Every other boundary keeps its seed and its results; nothing is refined here."""
         if line not in REQUIRED_LINES:
             raise WorkflowError("This boundary is not needed.")
@@ -713,7 +744,7 @@ class RoomFrameWorkflow:
             self.ann.pop((j, line), None)
 
     def apply_seeds(self) -> dict:
-        """The original behaviour: ONE seed per boundary, the same seed applied to every frame set, refined by the unchanged Stage D / Method J line functions.
+        """The original behaviour: ONE seed per boundary, the same seed applied to every frame set, refined by the unchanged annotation backend / Method J line functions.
         Every (set, line) is refined and, when it yields a usable line (PASS, or WARNING), accepted automatically with its warnings recorded; a FAIL stays unaccepted and is reported.
         Nothing is retried, loosened or tuned.  Returns ``{(set, line): 'PASS'|'WARNING'|'FAIL'|'ERROR'}``."""
         if not self.seeds_complete():
@@ -736,7 +767,7 @@ class RoomFrameWorkflow:
         return out
 
     def line_report(self, i: int, line: str) -> dict:
-        """What happened to one boundary in one set: ``status`` is ok | ok_warning | failed | not_run, with the Stage D messages."""
+        """What happened to one boundary in one set: ``status`` is ok | ok_warning | failed | not_run, with the annotation backend messages."""
         st = self.ann.get((i, line))
         if st is None or st.result is None and st.error is None:
             return dict(status="not_run", issues=[])

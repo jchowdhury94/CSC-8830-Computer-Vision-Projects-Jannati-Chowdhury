@@ -130,12 +130,13 @@ The original videos and photographs in the `input/` folders are git-ignored. The
 
 ### Module 7 - Stereo Vision
 
-Module 7 measures real-world sizes with a calibrated stereo pair of phones (an iPhone Air and an iPhone 17 Pro Max), using classical computer vision only (no machine learning or deep learning). It has two questions:
+Module 7 estimates real-world sizes with a calibrated stereo pair of phones (an iPhone Air and an iPhone 17 Pro Max), using classical computer vision only (no machine learning or deep learning).
 
-- **Question 1 - Calibrated Stereo Object Measurement.** Z-depth, width and height of an object from two calibrated photographs (OpenCV checkerboard stereo calibration, undistortion and triangulation). Visitors can load a saved calibration (`.npz`) or compute one from their own checkerboard photographs, select the object's corners with a draggable zoom view, and calculate the dimensions. The page also shows the author's saved experiment: a notebook measured in three stereo pairs with a calibration from 30 checkerboard pairs. Visitor measurements never use the author's calibration.
-- **Question 3 - Room Measurement Using Stereo Videos.** One experiment in two stages: Wall A (width and height from two viewpoints) and Wall B (length from three viewpoints). The estimated room is approximately **288 x 380 x 238 cm** (width x length x height); against tape measurements the mean absolute percentage error is 1.65 %. The website shows the experiment's methodology, results, playback videos and visualizations. Measuring a room from your own stereo videos runs only in a standalone application on your own computer, started with `python run_local.py` (see [Run the Module 7 room-measurement application locally](#run-the-module-7-room-measurement-application-locally)); the public website does not process visitor videos.
+- **Question 1 - Calibrated Stereo Object Measurement.** Z-depth, width and height of a notebook from calibrated stereo photographs (checkerboard stereo calibration, undistortion and triangulation). Across three stereo pairs the mean absolute percentage errors were 1.38 % for width and 1.69 % for height. The website shows the saved experiment and provides a six-step visitor workflow with an uploaded or newly computed calibration and optional validation against physical dimensions.
+- **Question 2 - Uncalibrated Stereo.** A handwritten mathematical derivation, submitted separately; it has no code or website page.
+- **Question 3 - Room Measurement Using Stereo Videos.** Room width and height (two viewpoints) and room length (three viewpoints) from stereo videos. Estimated width, length and height: **287.96, 380.23 and 238.02 cm**, against physical measurements of 290.00, 393.70 and 240.00 cm. The website shows the saved experiment; measuring a room from new videos runs only on your own computer (see below).
 
-Module 7 is organized by question: `Modules/Module_7/object_measurement_question_1/` (Question 1), `Modules/Module_7/room_measurement_question_3/` (Question 3) and the shared stereo calibration package `Modules/Module_7/stereo_measure/`. See [Modules/Module_7/README.md](Modules/Module_7/README.md) for the methods, workflows, results, data policy and reproduction commands.
+Methods, experimental setup, results, workflows, limitations and references: [Modules/Module_7/README.md](Modules/Module_7/README.md).
 
 ## Project Structure
 
@@ -205,18 +206,18 @@ Open the local URL printed by Streamlit and choose a module on the home page. Fo
 
 ## Run the Module 7 room-measurement application locally
 
-The Question 3 visitor workflow (measuring a room from your own stereo videos) is **local-only**: processing full-resolution (4K) stereo videos needs more memory than the free hosting plan provides, so the public website shows only the saved results and the Setup Instructions. To run it on your own computer, install the lighter Module 7 dependencies (no PyTorch or SAM 2) and start both applications with one command:
+The saved room experiment can be viewed on the public website. Measuring a room from your own stereo videos is **local-only**, because processing high-resolution (4K) stereo videos requires more memory than the public hosting environment provides. At least 4 GB of available memory is recommended. Tested with Python 3.13.7 on macOS (Apple silicon).
 
 ```bash
 git clone https://github.com/jchowdhury94/CSC-8830-Computer-Vision-Projects-Jannati-Chowdhury.git
 cd CSC-8830-Computer-Vision-Projects-Jannati-Chowdhury
-python -m venv .venv                       # Windows PowerShell: py -m venv .venv
+python3.13 -m venv .venv                   # Windows PowerShell: py -3.13 -m venv .venv
 source .venv/bin/activate                  # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -r Modules/Module_7/room_measurement_question_3/visitor_workflow/requirements.txt
-python run_local.py                        # website http://127.0.0.1:8501, room-measurement application http://127.0.0.1:8640
+python run_local.py                        # macOS/Linux without activation: .venv/bin/python run_local.py
 ```
 
-Then open the website and choose **Module 7 > Run Your Own Experiment > Room Measurement Using Stereo Videos**. **Setup Instructions** expands inline with these steps; **Run Your Experiment (Local Only)** opens the application in the same browser tab, where you choose **Calibrate My Cameras** or **Upload Saved Calibration** and continue through the same workflow. Ctrl+C stops both applications. You need your own stereo videos and a calibration for your own cameras: the author's original recordings are private and are not in the repository. Requirements, video limits, memory, troubleshooting and the reproduction commands for the author's experiments are in [Modules/Module_7/README.md](Modules/Module_7/README.md).
+This starts the website at http://127.0.0.1:8501 and the room measurement application at http://127.0.0.1:8640. On the local website choose **Module 7 > Run Your Own Experiment > Room Measurement Using Stereo Videos > Run Your Experiment (Local Only)**; the **Setup Instructions** page gives the same steps. Ctrl+C stops both applications. You need your own stereo videos and your own cameras' calibration. Upload formats and limits are listed in [Modules/Module_7/README.md](Modules/Module_7/README.md).
 
 ## Running the Tests
 
@@ -227,4 +228,4 @@ python -m pip install pytest
 python -m pytest tests                       # website, all modules
 ```
 
-The Module 7 package suites and the opt-in real-recording regression tests are listed in [Modules/Module_7/README.md](Modules/Module_7/README.md#9-testing). Tests that need the original photographs or room recordings, which are git-ignored and not part of the repository, are skipped automatically when those files are absent, so the suite runs from a fresh clone. A few integrity tests use `git status` to confirm that validated algorithm sources are unchanged and therefore need a Git checkout with a clean working tree.
+Module 7 includes a focused set of scientific verification tests, listed with their commands in [Modules/Module_7/README.md](Modules/Module_7/README.md#7-verification-tests). Tests that need the original photographs or room recordings, which are not part of the repository, are skipped automatically when those files are absent, so the tests run from a fresh clone.

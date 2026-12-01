@@ -2,7 +2,7 @@
 # Entry point: Modules/Module_7/room_measurement_question_3/visitor_workflow/app_f8_integrated.py (started by run_local.py or run_f8_integrated_app.py).
 # Classical computer vision only: no PyTorch, SAM2, TensorFlow or other ML/DL package. The root requirements.txt covers the whole website, including the other modules.
 streamlit==1.64.0
-# Streamlit's own dependencies, pinned like the root requirements.txt ("Match Community Cloud's PyArrow crash workaround"); the app itself imports neither.
+# Streamlit's data libraries, pinned like the root requirements.txt; pandas is also used for the result tables.
 pyarrow==24.0.0
 pandas==3.0.5
 numpy==2.5.3

@@ -1,46 +1,50 @@
-"""Save and reload a visitor stereo calibration as a small, validated NPZ file (format version 1).
+"""Save and reload a Question 1 stereo calibration as a small, validated NPZ file.
 
-    export_calibration(cal, ...)  -> bytes   calibrate_stereo() result -> NPZ file contents (nothing is written to disk here)
+    export_calibration(cal, ...)  -> bytes   calibration dict -> NPZ file contents (nothing is written to disk here)
     load_calibration(data)        -> dict    NPZ bytes -> the same model structure calibrate_stereo() returns, or CalibrationFileError
 
-The loader never unpickles anything (``allow_pickle=False``), inspects the zip container before reading it, requires every field to
-have the expected dtype kind, shape and range, and recomputes the derived geometry (baseline, E, F) from K, D, R, T instead of
-trusting stored values. A stored baseline that disagrees with |T| is rejected as an inconsistent file. Passing validation proves
-the file is well-formed and self-consistent, NOT that it is authentic or that the calibration is accurate: the loaded dict is marked
+The loader never unpickles anything (``allow_pickle=False``), inspects the zip container before reading it, accepts only known
+fields, requires each to have the expected dtype kind, shape and range, and checks the geometry for self-consistency: the stored
+baseline must equal |T|, and the stored E and F must agree with K, R and T. Passing validation proves the file is well-formed and
+self-consistent, NOT that it is authentic or that the calibration is accurate: the loaded dict is marked
 ``authenticity_verified=False``.
 
-File layout (all arrays; scalars are 0-d arrays; "-1" marks a metric that was not available):
-    format_version        int      1
-    kind                  str      "stereo_calibration"
+Standard layout (the Model B file layout, see calibration.standard_fields; scalars are 0-d arrays; lengths in mm):
     K_left, K_right       f8 (3,3) intrinsic matrices (pixels)
-    D_left, D_right       f8 (5,)  k1, k2, p1, p2, k3
+    D_left, D_right       f8 (1,5) k1, k2, p1, p2, k3
     R                     f8 (3,3) right-from-left rotation (X_R = R X_L + T)
-    T                     f8 (3,)  right-from-left translation (mm)
-    image_size_left/right i8 (2,)  (width, height) after EXIF orientation
-    pattern               i8 (2,)  inner corners (columns, rows)
-    square_mm             f8       checkerboard square size
-    pairs_uploaded, pairs_valid   int;  pair_ids i8 (pairs_valid,) the user's pair numbers that were used
-    rms_left, rms_right, rms_stereo, baseline_mm      f8 (baseline is cross-checked against |T|)
-    epipolar_px, rectification_px, board_square_scale f8 (3,) mean, median, max  (-1 = unavailable)
+    T                     f8 (3,1) right-from-left translation (mm)
+    E, F                  f8 (3,3) essential and fundamental matrices
+    rms, rms_left, rms_right       f8 stereo and single-camera reprojection RMS (pixels)
+    baseline_mm           f8       |T|
+    image_size            i8 (2,)  (width, height) of the left camera, and of the right unless image_size_right is present
+    flags                 i8       OpenCV single-camera flags = distortion model of the left camera, and of the right unless
+                                   flags_right is present (136 radial2: k1, k2; 8 radial3: adds k3; 0 full)
+    pairs                 i8 (n,)  numbers of the stereo pairs used
+
+Optional fields, written only when the information exists (and, for the first two, only when the cameras differ):
+    image_size_right, flags_right
+    pattern i8 (2,) and square_mm f8       checkerboard inner corners (columns, rows) and square size
+    pairs_uploaded        int
+    epipolar_px, rectification_px, board_square_scale  f8 (3,) mean, median, max
     board_distance_mm     f8 (2,)  nearest and farthest board distance seen during calibration
-    distortion_model_left/right   str  radial2 | radial3 | full  (coefficients must obey the model)
-    cv_models str (k,), cv_rms_left/right f8 (k,)   held-out RMS per model (k = 0 if the model was set manually; -1 = failed)
-    warnings_json, camera_json    str  JSON text (validated structure and size)
-    created_utc, software         str
+    cv_models str (k,), cv_rms_left/right f8 (k,)      held-out RMS per distortion model (-1 = failed)
+    warnings_json, camera_json, created_utc, software  str
+
+Files downloaded from earlier versions of the app (marked by ``format_version`` = 1 and ``kind``) can still be loaded; they are
+translated to the layout above and pass through the same checks. They are never written any more.
 """
 import io
 import json
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime
 
-import cv2
 import numpy as np
 
+from .calibration import standard_fields
 from .user_calibration import DISTORTION_MODELS, MIN_VALID_PAIRS
 
-FORMAT_VERSION = 1
-KIND = "stereo_calibration"
-SOFTWARE = "csc8830-module7-stereo-calibration/1"
+SOFTWARE = "csc8830-module7-stereo-calibration/2"
 MAX_FILE_BYTES = 1_000_000
 MAX_MEMBER_BYTES = 256 * 1024
 MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024
@@ -49,9 +53,26 @@ MAX_IMAGE_SIDE = 20_000
 MAX_JSON_CHARS = 20_000
 MAX_WARNINGS = 50
 ROT_TOL = 1e-6
+EPIPOLAR_TOL = 1e-6              # stored E and F against K, R, T (both normalised to unit length)
 UNAVAILABLE = -1.0
-# field -> (dtype kinds allowed, required shape)
+MODEL_FOR_FLAGS = {int(flags): name for name, flags in DISTORTION_MODELS.items()}
+# field -> (dtype kinds allowed, required shape; None = one-dimensional list)
 SPEC = {
+    "K_left": ("f", (3, 3)), "D_left": ("f", (1, 5)), "K_right": ("f", (3, 3)), "D_right": ("f", (1, 5)), "R": ("f", (3, 3)),
+    "T": ("f", (3, 1)), "E": ("f", (3, 3)), "F": ("f", (3, 3)), "rms": ("f", ()), "baseline_mm": ("f", ()), "rms_left": ("f", ()),
+    "rms_right": ("f", ()), "image_size": ("iu", (2,)), "flags": ("iu", ()), "pairs": ("iu", None),
+}
+OPTIONAL_SPEC = {
+    "image_size_right": ("iu", (2,)), "flags_right": ("iu", ()), "pattern": ("iu", (2,)), "square_mm": ("f", ()),
+    "pairs_uploaded": ("iu", ()), "epipolar_px": ("f", (3,)), "rectification_px": ("f", (3,)), "board_square_scale": ("f", (3,)),
+    "board_distance_mm": ("f", (2,)), "cv_models": ("U", None), "cv_rms_left": ("f", None), "cv_rms_right": ("f", None),
+    "warnings_json": ("U", ()), "camera_json": ("U", ()), "created_utc": ("U", ()), "software": ("U", ()),
+}
+OPTIONAL_GROUPS = (("pattern", "square_mm"), ("cv_models", "cv_rms_left", "cv_rms_right"))   # all present or all absent
+# Earlier app downloads (format version 1, load only): every field required.
+FORMAT_VERSION = 1
+KIND = "stereo_calibration"
+LEGACY_SPEC = {
     "format_version": ("iu", ()), "kind": ("U", ()), "K_left": ("f", (3, 3)), "K_right": ("f", (3, 3)),
     "D_left": ("f", (5,)), "D_right": ("f", (5,)), "R": ("f", (3, 3)), "T": ("f", (3,)),
     "image_size_left": ("iu", (2,)), "image_size_right": ("iu", (2,)), "pattern": ("iu", (2,)), "square_mm": ("f", ()),
@@ -107,16 +128,17 @@ def _parse_json(text, what):
         _fail(f"'{what}' is not valid JSON ({error}).")
 
 
-def _check_fields(f):
-    """Structure: exact field set, dtype kinds, shapes, finiteness. `f` maps field -> ndarray."""
-    unknown = sorted(set(f) - set(SPEC))
+def _check_fields(f, required, optional=None):
+    """Structure: known field names, required fields, dtype kinds, shapes, finiteness. `f` maps field -> ndarray."""
+    spec = {**required, **(optional or {})}
+    unknown = sorted(set(f) - set(spec))
     if unknown:
         _fail(f"Unknown field(s) in calibration file: {', '.join(unknown[:5])}.")
-    missing = sorted(set(SPEC) - set(f))
+    missing = sorted(set(required) - set(f))
     if missing:
         _fail(f"Calibration file is missing required field(s): {', '.join(missing)}.")
-    for key, (kinds, shape) in SPEC.items():
-        a = f[key]
+    for key, a in f.items():
+        kinds, shape = spec[key]
         if not isinstance(a, np.ndarray) or a.dtype.kind not in kinds:
             _fail(f"Field '{key}' has the wrong data type ({getattr(a, 'dtype', type(a))}).")
         if shape is not None and a.shape != shape:
@@ -128,24 +150,73 @@ def _check_fields(f):
         _finite(f, key)
 
 
-def validate_fields(f):
-    """Validate a dict of arrays and build the model. Returns (model, load_warnings). Raises CalibrationFileError."""
-    _check_fields(f)
-    if _scalar(f, "format_version") != FORMAT_VERSION:
-        _fail(f"Unsupported calibration format version {_scalar(f, 'format_version')} (this app reads version {FORMAT_VERSION}).")
+def _from_legacy(f):
+    """Check a format-version-1 file and translate it to the standard fields (E and F, which it never stored, are derived)."""
+    if "format_version" in f and f["format_version"].shape == () and f["format_version"].dtype.kind in "iu" \
+            and _scalar(f, "format_version") != FORMAT_VERSION:
+        _fail(f"Unsupported calibration format version {_scalar(f, 'format_version')}.")
+    _check_fields(f, LEGACY_SPEC)
     if _scalar(f, "kind") != KIND:
         _fail(f"This is not a stereo calibration file (type '{_string(f, 'kind', 60)}').")
+    flags = {}
+    for tag in ("left", "right"):
+        name = _string(f, f"distortion_model_{tag}", 20)
+        if name not in DISTORTION_MODELS:
+            _fail(f"Unsupported {tag} distortion model '{name}' (supported: {', '.join(DISTORTION_MODELS)}).")
+        flags[tag] = int(DISTORTION_MODELS[name])
+    ids = f["pair_ids"]
+    if int(f["pairs_valid"]) != len(ids):
+        _fail("The pair counts are inconsistent (the number of valid pairs does not match the pair list).")
+    K1, K2 = f["K_left"].astype(np.float64), f["K_right"].astype(np.float64)
+    R, T = f["R"].astype(np.float64), f["T"].astype(np.float64)
+    E = _skew(T) @ R
+    try:
+        F = np.linalg.inv(K2).T @ E @ np.linalg.inv(K1)
+    except np.linalg.LinAlgError:
+        _fail("An intrinsic matrix is singular (zero focal length).")
+    norm = np.linalg.norm(F)
+    out = {k: f[k] for k in set(f) & (set(SPEC) | set(OPTIONAL_SPEC))}
+    out.update(D_left=f["D_left"].reshape(1, 5), D_right=f["D_right"].reshape(1, 5), T=f["T"].reshape(3, 1), E=E,
+               F=F / norm if norm > 0 else F, rms=f["rms_stereo"], image_size=f["image_size_left"], pairs=ids,
+               flags=np.array(flags["left"]), flags_right=np.array(flags["right"]))
+    return out
+
+
+def _skew(t):
+    return np.array([[0, -t[2], t[1]], [t[2], 0, -t[0]], [-t[1], t[0], 0]])
+
+
+def _same_up_to_scale(a, b, signed):
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if not (na > 0 and nb > 0):
+        return False
+    a, b = a / na, b / nb
+    difference = np.abs(a - b).max()
+    if not signed:
+        difference = min(difference, np.abs(a + b).max())
+    return bool(difference <= EPIPOLAR_TOL)
+
+
+def validate_fields(f):
+    """Validate a dict of arrays and build the model. Returns (model, load_warnings). Raises CalibrationFileError."""
+    if "format_version" in f or "kind" in f:
+        f = _from_legacy(f)
+    _check_fields(f, SPEC, OPTIONAL_SPEC)
+    for group in OPTIONAL_GROUPS:
+        present = [key for key in group if key in f]
+        if present and len(present) != len(group):
+            _fail(f"Calibration file is missing required field(s): {', '.join(k for k in group if k not in f)}.")
     load_warnings = []
 
     sizes = {}
-    for tag in ("left", "right"):
-        w, h = (int(v) for v in f[f"image_size_{tag}"])
+    for tag, key in (("left", "image_size"), ("right", "image_size_right" if "image_size_right" in f else "image_size")):
+        w, h = (int(v) for v in f[key])
         if not (16 <= w <= MAX_IMAGE_SIDE and 16 <= h <= MAX_IMAGE_SIDE):
             _fail(f"The {tag} image size {w} x {h} is outside the supported range (16 to {MAX_IMAGE_SIDE} px per side).")
         sizes[tag] = (w, h)
 
-    Ks, Ds = {}, {}
-    for tag in ("left", "right"):
+    Ks, Ds, names, flags = {}, {}, {}, {}
+    for tag, key in (("left", "flags"), ("right", "flags_right" if "flags_right" in f else "flags")):
         K, D = f[f"K_{tag}"].astype(np.float64), f[f"D_{tag}"].astype(np.float64)
         if not (K[0, 0] > 0 and K[1, 1] > 0):
             _fail(f"The {tag} camera has a non-positive focal length.")
@@ -155,6 +226,14 @@ def validate_fields(f):
             _fail(f"The {tag} intrinsic matrix has an implausible skew ({K[0, 1]:.3g}).")
         if np.abs(D).max() > 100:
             _fail(f"The {tag} distortion coefficients are implausibly large.")
+        flags[tag] = int(f[key])
+        if flags[tag] not in MODEL_FOR_FLAGS:
+            _fail(f"Unsupported {tag} distortion flags {flags[tag]} (supported: "
+                  f"{', '.join(f'{v} = {n}' for v, n in MODEL_FOR_FLAGS.items())}).")
+        names[tag] = MODEL_FOR_FLAGS[flags[tag]]
+        k1, k2, p1, p2, k3 = D.ravel()
+        if (names[tag] == "radial2" and (k3 != 0 or p1 != 0 or p2 != 0)) or (names[tag] == "radial3" and (p1 != 0 or p2 != 0)):
+            _fail(f"The {tag} distortion coefficients do not match the declared '{names[tag]}' model.")
         w, h = sizes[tag]
         if not (0 <= K[0, 2] <= w and 0 <= K[1, 2] <= h):
             load_warnings.append(f"The {tag} principal point ({K[0, 2]:.0f}, {K[1, 2]:.0f}) lies outside the {w} x {h} image.")
@@ -165,97 +244,111 @@ def validate_fields(f):
         _fail("The stereo rotation matrix R is not orthogonal.")
     if abs(np.linalg.det(R) - 1) > ROT_TOL:
         _fail(f"The stereo rotation matrix R has determinant {np.linalg.det(R):.6f}; a rotation needs +1.")
-    baseline = float(np.linalg.norm(T))
-    if not 1e-6 < baseline <= 1e6:
+    norm_t = float(np.linalg.norm(T))
+    if not 1e-6 < norm_t <= 1e6:
         _fail("The stereo translation T is zero or implausibly large, so the baseline is invalid.")
-    stored = float(f["baseline_mm"])
-    if abs(stored - baseline) > 1e-6 * max(1.0, baseline):
-        _fail(f"The stored baseline ({stored:.6f} mm) disagrees with the translation vector ({baseline:.6f} mm).")
+    baseline = float(f["baseline_mm"])
+    if abs(baseline - norm_t) > 1e-6 * max(1.0, norm_t):
+        _fail(f"The stored baseline ({baseline:.6f} mm) disagrees with the translation vector ({norm_t:.6f} mm).")
 
-    cols, rows = (int(v) for v in f["pattern"])
-    if not (3 <= cols <= 100 and 3 <= rows <= 100):
-        _fail(f"The checkerboard size {cols} x {rows} is outside the supported range (3 to 100 inner corners).")
-    square = float(f["square_mm"])
-    if not 0 < square <= 10_000:
-        _fail("The checkerboard square size must be positive (and at most 10 m).")
+    E, F = f["E"].astype(np.float64), f["F"].astype(np.float64)
+    expected_E = _skew(T.ravel()) @ R
+    if not _same_up_to_scale(E, expected_E, signed=True) or abs(np.linalg.norm(E) / np.linalg.norm(expected_E) - 1) > EPIPOLAR_TOL:
+        _fail("The essential matrix E disagrees with the stored rotation and translation.")
+    # F is defined up to scale; in normalised camera coordinates (K_right^T F K_left) it must be proportional to E
+    if not _same_up_to_scale(Ks["right"].T @ F @ Ks["left"], expected_E, signed=False):
+        _fail("The fundamental matrix F disagrees with the camera matrices, rotation and translation.")
 
-    valid, uploaded = int(f["pairs_valid"]), int(f["pairs_uploaded"])
-    ids = f["pair_ids"].astype(np.int64)
-    if not (1 <= valid <= uploaded <= 1000) or len(ids) != valid or len(set(ids.tolist())) != valid or (ids < 1).any():
-        _fail("The pair counts are inconsistent (valid pairs must be 1 or more, no more than the uploaded pairs, and match the pair list).")
+    pattern = square = None
+    if "pattern" in f:
+        cols, rows = (int(v) for v in f["pattern"])
+        if not (3 <= cols <= 100 and 3 <= rows <= 100):
+            _fail(f"The checkerboard size {cols} x {rows} is outside the supported range (3 to 100 inner corners).")
+        square = float(f["square_mm"])
+        if not 0 < square <= 10_000:
+            _fail("The checkerboard square size must be positive (and at most 10 m).")
+        pattern = (cols, rows)
+
+    ids = f["pairs"].astype(np.int64)
+    valid = len(ids)
+    uploaded = int(f["pairs_uploaded"]) if "pairs_uploaded" in f else None
+    if not 1 <= valid <= 1000 or len(set(ids.tolist())) != valid or (ids < 1).any() \
+            or (uploaded is not None and not valid <= uploaded <= 1000):
+        _fail("The pair counts are inconsistent (valid pairs must be 1 or more, distinct, and no more than the uploaded pairs).")
     if valid < MIN_VALID_PAIRS:
         load_warnings.append(f"This calibration used only {valid} valid pairs (fewer than the recommended minimum of {MIN_VALID_PAIRS}).")
 
-    for key in ("rms_left", "rms_right", "rms_stereo"):
+    for key in ("rms_left", "rms_right", "rms"):
         if not 0 <= float(f[key]) < 1000:
             _fail(f"Field '{key}' must be a reprojection error between 0 and 1000 pixels.")
+    stats = {}
     for key in ("epipolar_px", "rectification_px", "board_square_scale"):
-        a = f[key].astype(np.float64)
+        a = f[key].astype(np.float64) if key in f else np.full(3, UNAVAILABLE)
         if not (a[0] == UNAVAILABLE and (a == UNAVAILABLE).all()) and not ((a >= 0).all() and a[2] >= a[1] >= 0):
             _fail(f"Field '{key}' must hold non-negative mean/median/max values (or -1 if unavailable).")
-    dist = f["board_distance_mm"].astype(np.float64)
-    if not (0 < dist[0] <= dist[1] <= 1e7):
-        _fail("The board distance range is invalid.")
+        stats[key] = _stats(a)
+    board = {}
+    if "board_distance_mm" in f:
+        dist = f["board_distance_mm"].astype(np.float64)
+        if not (0 < dist[0] <= dist[1] <= 1e7):
+            _fail("The board distance range is invalid.")
+        board = dict(distance_mm=dict(min=float(dist[0]), max=float(dist[1])))
 
-    names = {}
-    for tag in ("left", "right"):
-        name = _string(f, f"distortion_model_{tag}", 20)
-        if name not in DISTORTION_MODELS:
-            _fail(f"Unsupported {tag} distortion model '{name}' (supported: {', '.join(DISTORTION_MODELS)}).")
-        k1, k2, p1, p2, k3 = Ds[tag]
-        if (name == "radial2" and (k3 != 0 or p1 != 0 or p2 != 0)) or (name == "radial3" and (p1 != 0 or p2 != 0)):
-            _fail(f"The {tag} distortion coefficients do not match the declared '{name}' model.")
-        names[tag] = name
+    cv_table = dict(left=[], right=[])
+    if "cv_models" in f:
+        cv_models = [str(m) for m in f["cv_models"]]
+        k = len(cv_models)
+        if k not in (0, len(DISTORTION_MODELS)) or any(m not in DISTORTION_MODELS for m in cv_models) or len(set(cv_models)) != k:
+            _fail("The distortion-model cross-validation table is malformed.")
+        for key in ("cv_rms_left", "cv_rms_right"):
+            a = f[key]
+            if len(a) != k or ((a < 0) & (a != UNAVAILABLE)).any():
+                _fail(f"Field '{key}' is malformed.")
+        if k and any(names[t] not in cv_models for t in names):
+            _fail("The selected distortion model is missing from the cross-validation table.")
+        cv_table = {tag: [dict(model=m, cv_rms=float("inf") if v == UNAVAILABLE else float(v), chosen=m == names[tag])
+                          for m, v in zip(cv_models, f[f"cv_rms_{tag}"])] for tag in ("left", "right")}
 
-    cv_models = [str(m) for m in f["cv_models"]]
-    k = len(cv_models)
-    if k not in (0, len(DISTORTION_MODELS)) or any(m not in DISTORTION_MODELS for m in cv_models) or len(set(cv_models)) != k:
-        _fail("The distortion-model cross-validation table is malformed.")
-    for key in ("cv_rms_left", "cv_rms_right"):
-        a = f[key]
-        if len(a) != k or ((a < 0) & (a != UNAVAILABLE)).any():
-            _fail(f"Field '{key}' is malformed.")
-    if k and any(names[t] not in cv_models for t in names):
-        _fail("The selected distortion model is missing from the cross-validation table.")
+    extra = {}          # only what the file really records; nothing is filled in for absent information
+    warns = None
+    if "warnings_json" in f:
+        warns = _parse_json(_string(f, "warnings_json", MAX_JSON_CHARS), "warnings_json")
+        if not isinstance(warns, list) or len(warns) > MAX_WARNINGS or not all(
+                isinstance(w, dict) and set(w) == {"code", "message", "heuristic"} and isinstance(w["code"], str) and len(w["code"]) <= 60
+                and isinstance(w["message"], str) and len(w["message"]) <= 1000 and isinstance(w["heuristic"], bool) for w in warns):
+            _fail("The stored calibration warnings are malformed.")
+    camera = {}
+    if "camera_json" in f:
+        camera = _parse_json(_string(f, "camera_json", MAX_JSON_CHARS), "camera_json")
+        ok_value = lambda v: v is None or isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) or isinstance(v, str) and len(v) <= 200
+        if not (isinstance(camera, dict) and set(camera) <= {"left", "right"} and all(
+                isinstance(c, dict) and len(c) <= 20 and all(isinstance(key, str) and len(key) <= 60 and ok_value(v) for key, v in c.items())
+                for c in camera.values())):
+            _fail("The stored camera information is malformed.")
+    if "created_utc" in f:
+        extra["created_utc"] = _string(f, "created_utc", 40)
+        try:
+            datetime.fromisoformat(extra["created_utc"])
+        except ValueError:
+            _fail("The creation timestamp is not a valid ISO 8601 date.")
+    if "software" in f:
+        extra["software"] = _string(f, "software", 100)
+    if pattern is not None:
+        extra.update(pattern=pattern, square_mm=square)
+    if uploaded is not None:
+        extra["pairs_uploaded"] = uploaded
 
-    warns = _parse_json(_string(f, "warnings_json", MAX_JSON_CHARS), "warnings_json")
-    if not isinstance(warns, list) or len(warns) > MAX_WARNINGS or not all(
-            isinstance(w, dict) and set(w) == {"code", "message", "heuristic"} and isinstance(w["code"], str) and len(w["code"]) <= 60
-            and isinstance(w["message"], str) and len(w["message"]) <= 1000 and isinstance(w["heuristic"], bool) for w in warns):
-        _fail("The stored calibration warnings are malformed.")
-    camera = _parse_json(_string(f, "camera_json", MAX_JSON_CHARS), "camera_json")
-    ok_value = lambda v: v is None or isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) or isinstance(v, str) and len(v) <= 200
-    if not (isinstance(camera, dict) and set(camera) <= {"left", "right"} and all(
-            isinstance(c, dict) and len(c) <= 20 and all(isinstance(key, str) and len(key) <= 60 and ok_value(v) for key, v in c.items())
-            for c in camera.values())):
-        _fail("The stored camera information is malformed.")
-    created = _string(f, "created_utc", 40)
-    try:
-        datetime.fromisoformat(created)
-    except ValueError:
-        _fail("The creation timestamp is not a valid ISO 8601 date.")
-    software = _string(f, "software", 100)
-
-    # derived geometry is recomputed from K, D, R, T (stored values, if any, are never used)
-    Tc = T.reshape(3, 1)
-    tx = np.array([[0, -T[2], T[1]], [T[2], 0, -T[0]], [-T[1], T[0], 0]])
-    E = tx @ R
-    F = np.linalg.inv(Ks["right"]).T @ E @ np.linalg.inv(Ks["left"])
-    F = F / np.linalg.norm(F)
     model = dict(
-        K1=Ks["left"], D1=Ds["left"].reshape(1, 5), K2=Ks["right"], D2=Ds["right"].reshape(1, 5), R=R, T=Tc, E=E, F=F,
-        stereo_rms=float(f["rms_stereo"]), rms_left=float(f["rms_left"]), rms_right=float(f["rms_right"]), baseline_mm=baseline,
-        image_size=sizes["left"], flags=int(cv2.CALIB_FIX_INTRINSIC), pairs=[int(v) for v in ids],
-        valid=True, errors=[], warnings=[dict(w) for w in warns], load_warnings=load_warnings,
-        metrics=dict(rms_left=float(f["rms_left"]), rms_right=float(f["rms_right"]), rms_stereo=float(f["rms_stereo"]),
-                     baseline_mm=baseline, baseline_direction=(T / baseline).tolist(), epipolar_px=_stats(f["epipolar_px"]),
-                     rectification_vertical_px=_stats(f["rectification_px"]), board_square_scale=_stats(f["board_square_scale"])),
-        per_pair=[], distortion_left=names["left"], distortion_right=names["right"],
-        distortion_cv=dict(**{tag: [dict(model=m, cv_rms=float("inf") if v == UNAVAILABLE else float(v), chosen=m == names[tag])
-                                    for m, v in zip(cv_models, f[f"cv_rms_{tag}"])] for tag in ("left", "right")}),
-        board=dict(distance_mm=dict(min=float(dist[0]), max=float(dist[1]))), image_size_left=sizes["left"],
-        image_size_right=sizes["right"], pattern=(cols, rows), square_mm=square, pairs_uploaded=uploaded, pairs_valid=valid,
-        camera=camera, created_utc=created, software=software, source="loaded_file", authenticity_verified=False)
+        K1=Ks["left"], D1=Ds["left"], K2=Ks["right"], D2=Ds["right"], R=R, T=T, E=E, F=F,
+        stereo_rms=float(f["rms"]), rms_left=float(f["rms_left"]), rms_right=float(f["rms_right"]), baseline_mm=baseline,
+        image_size=sizes["left"], flags=flags["left"], pairs=[int(v) for v in ids],
+        valid=True, errors=[], warnings=None if warns is None else [dict(w) for w in warns], load_warnings=load_warnings,
+        metrics=dict(rms_left=float(f["rms_left"]), rms_right=float(f["rms_right"]), rms_stereo=float(f["rms"]),
+                     baseline_mm=baseline, baseline_direction=(T.ravel() / norm_t).tolist(), epipolar_px=stats["epipolar_px"],
+                     rectification_vertical_px=stats["rectification_px"], board_square_scale=stats["board_square_scale"]),
+        per_pair=[], distortion_left=names["left"], distortion_right=names["right"], distortion_cv=cv_table, board=board,
+        image_size_left=sizes["left"], image_size_right=sizes["right"], pairs_valid=valid, camera=camera,
+        source="loaded_file", authenticity_verified=False, **extra)
     return model, load_warnings
 
 
@@ -280,31 +373,44 @@ def calibration_fields(cal, pairs_uploaded=None, camera_info=None, created=None)
     if not cal.get("valid", False):
         raise ValueError("Only a valid calibration can be exported.")
     try:
-        cv_l, cv_r = cal["distortion_cv"]["left"], cal["distortion_cv"]["right"]
-        cv_models = [t["model"] for t in cv_l]
-        n_valid = len(cal["pairs"])
-        f = dict(
-            format_version=np.array(FORMAT_VERSION), kind=np.array(KIND),
-            K_left=np.asarray(cal["K1"], np.float64), K_right=np.asarray(cal["K2"], np.float64),
-            D_left=np.asarray(cal["D1"], np.float64).ravel()[:5].copy(), D_right=np.asarray(cal["D2"], np.float64).ravel()[:5].copy(),
-            R=np.asarray(cal["R"], np.float64), T=np.asarray(cal["T"], np.float64).ravel(),
-            image_size_left=np.array(cal["image_size_left"], np.int64), image_size_right=np.array(cal["image_size_right"], np.int64),
-            pattern=np.array(cal["pattern"], np.int64), square_mm=np.array(float(cal["square_mm"])),
-            pairs_uploaded=np.array(n_valid if pairs_uploaded is None else int(pairs_uploaded)), pairs_valid=np.array(n_valid),
-            pair_ids=np.array(cal["pairs"], np.int64), rms_left=np.array(float(cal["rms_left"])),
-            rms_right=np.array(float(cal["rms_right"])), rms_stereo=np.array(float(cal["stereo_rms"])),
-            baseline_mm=np.array(float(cal["baseline_mm"])), epipolar_px=_metric_array(cal["metrics"]["epipolar_px"]),
-            rectification_px=_metric_array(cal["metrics"]["rectification_vertical_px"]),
-            board_square_scale=_metric_array(cal["metrics"]["board_square_scale"]),
-            board_distance_mm=np.array([cal["board"]["distance_mm"]["min"], cal["board"]["distance_mm"]["max"]], np.float64),
-            distortion_model_left=np.array(cal["distortion_left"]), distortion_model_right=np.array(cal["distortion_right"]),
-            cv_models=np.array(cv_models, dtype="U20"),
-            cv_rms_left=np.array([t["cv_rms"] if np.isfinite(t["cv_rms"]) else UNAVAILABLE for t in cv_l], np.float64),
-            cv_rms_right=np.array([t["cv_rms"] if np.isfinite(t["cv_rms"]) else UNAVAILABLE for t in cv_r], np.float64),
-            warnings_json=np.array(json.dumps([dict(code=w["code"], message=w["message"], heuristic=bool(w["heuristic"]))
-                                               for w in cal["warnings"]])),
-            camera_json=np.array(json.dumps(_clean_info(camera_info))),
-            created_utc=np.array(created or datetime.now(timezone.utc).isoformat(timespec="seconds")), software=np.array(SOFTWARE))
+        left, right = cal.get("distortion_left"), cal.get("distortion_right")
+        f = standard_fields(dict(cal, image_size=cal.get("image_size_left", cal.get("image_size"))),
+                            cal["flags"] if left is None else DISTORTION_MODELS[left])
+        # extra fields: only where the standard ones cannot hold the information ...
+        size_right = cal.get("image_size_right")
+        if size_right is not None and tuple(size_right) != tuple(f["image_size"].tolist()):
+            f["image_size_right"] = np.array(size_right, np.int64)
+        if right is not None and right != left:
+            f["flags_right"] = np.array(int(DISTORTION_MODELS[right]), np.int64)
+        # ... and optional information, only when this calibration actually has it
+        if cal.get("pattern") is not None:
+            f.update(pattern=np.array(cal["pattern"], np.int64), square_mm=np.array(float(cal["square_mm"])))
+        uploaded = cal.get("pairs_uploaded") if pairs_uploaded is None else pairs_uploaded
+        if uploaded is not None:
+            f["pairs_uploaded"] = np.array(int(uploaded))
+        metrics = cal.get("metrics") or {}
+        for key, name in (("epipolar_px", "epipolar_px"), ("rectification_px", "rectification_vertical_px"),
+                          ("board_square_scale", "board_square_scale")):
+            if metrics.get(name) is not None:
+                f[key] = _metric_array(metrics[name])
+        distance = (cal.get("board") or {}).get("distance_mm")
+        if distance:
+            f["board_distance_mm"] = np.array([distance["min"], distance["max"]], np.float64)
+        table = cal.get("distortion_cv") or {}
+        if table.get("left"):
+            f["cv_models"] = np.array([t["model"] for t in table["left"]], dtype="U20")
+            for tag in ("left", "right"):
+                f[f"cv_rms_{tag}"] = np.array([t["cv_rms"] if np.isfinite(t["cv_rms"]) else UNAVAILABLE for t in table[tag]],
+                                              np.float64)
+        if cal.get("warnings") is not None:
+            f["warnings_json"] = np.array(json.dumps([dict(code=w["code"], message=w["message"], heuristic=bool(w["heuristic"]))
+                                                      for w in cal["warnings"]]))
+        camera = _clean_info(camera_info)
+        if camera:
+            f["camera_json"] = np.array(json.dumps(camera))
+        created = created or cal.get("created_utc")
+        if created:
+            f.update(created_utc=np.array(created), software=np.array(cal.get("software", SOFTWARE)))
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"The calibration is missing information required for export ({error!r}).") from error
     validate_fields(f)                                         # never write a file this loader would reject
@@ -314,8 +420,8 @@ def calibration_fields(cal, pairs_uploaded=None, camera_info=None, created=None)
 def export_calibration(cal, pairs_uploaded=None, camera_info=None, created=None):
     """calibrate_stereo() (or load_calibration()) result -> NPZ file contents as bytes. float64 values are stored exactly.
 
-    pairs_uploaded: how many pairs the user uploaded (defaults to the number of valid pairs). camera_info: optional
-    {"left": {...}, "right": {...}} of EXIF-style strings/numbers. No photographs or thumbnails are included.
+    pairs_uploaded: how many pairs the user uploaded (optional). camera_info: optional {"left": {...}, "right": {...}} of
+    EXIF-style strings/numbers. Information the calibration does not have is left out. No photographs or thumbnails are included.
     """
     fields = calibration_fields(cal, pairs_uploaded, camera_info, created)
     buf = io.BytesIO()

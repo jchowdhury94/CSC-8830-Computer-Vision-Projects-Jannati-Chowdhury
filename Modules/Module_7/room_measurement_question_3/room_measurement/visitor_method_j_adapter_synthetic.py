@@ -1,4 +1,4 @@
-"""F8.30D-A: SYNTHETIC reconstruction inputs for ``visitor_method_j_adapter`` (tests only; never imported by production code).
+"""SYNTHETIC reconstruction inputs for ``visitor_method_j_adapter`` (tests only; never imported by production code).
 
 A rendered scene: a planar floor, a rectangular wall with two end corners, two rig placements, four cameras with radial distortion, seeded noise.
 It produces exactly the structures Method J consumes (match sets and fitted boundary lines) WITHOUT any video, SIFT, annotation or file.

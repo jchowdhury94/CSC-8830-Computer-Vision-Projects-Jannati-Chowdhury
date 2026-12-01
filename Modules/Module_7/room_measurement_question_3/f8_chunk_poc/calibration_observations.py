@@ -1,4 +1,4 @@
-"""F8.29: the checkerboard corner OBSERVATIONS that produced a visitor's stereo calibration, as a documented, versioned, strictly validated record.
+"""The checkerboard corner OBSERVATIONS that produced a visitor's stereo calibration, as a documented, versioned, strictly validated record.
 
 Standard library only (numpy is imported lazily by ``corner_arrays``), so ``result_store`` and the worker can both use it.
 
@@ -34,7 +34,7 @@ RESULT_SCHEMA_V2 = "f8.calibration_result/2"
 SUPPORTED_RESULT_SCHEMAS = (RESULT_SCHEMA_V1, RESULT_SCHEMA_V2)
 UNAVAILABLE_TEXT = "calibration uncertainty unavailable"
 
-MAX_PAIRS = 64                       # F7 selects at most 30
+MAX_PAIRS = 64                       # Calibration solver selects at most 30
 MIN_PAIRS = 1
 MAX_PATTERN_SIDE = 100               # same range as the NPZ loader
 MAX_POINTS = 400

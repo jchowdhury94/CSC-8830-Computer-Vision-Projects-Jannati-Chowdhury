@@ -1,25 +1,29 @@
 """Per-wall viewpoint count (2 or 3 stereo viewpoints) -- rules and wording (NO Streamlit import).
 
-* Two viewpoints is the default and the original, validated workflow of BOTH walls.
-* Three viewpoints exists for Wall B (room length) only.  It follows the offline three-viewpoint reconstruction that was validated for Wall B.
-* Wall A also needs the room HEIGHT.  The Wall B reconstruction measures a horizontal distance between two floor corners; it contains no height geometry, there is no annotation scheme for a three-viewpoint
-  Wall A, and nothing has been validated on real data.  So Wall A stays at two viewpoints: the option is shown, disabled and labelled "Not yet validated" (and the service refuses it too).
+* Both measurements may use two or three viewpoints; the count follows wall coverage.  Defaults: two for the room width and height (Wall A), three for the room length (Wall B), as in the
+  original experiment.
+* Three viewpoints use the three-viewpoint reconstruction.  For the width and height it also reconstructs the height at the two wall ends (right-camera ceiling lines are then required).
 """
 from __future__ import annotations
 
 import room_videos as RV
 
-DEFAULT_COUNT = 2
+DEFAULT_COUNT = 2                               # Wall A
+WALL_DEFAULT_COUNTS = {"A": 2, "B": 3}
 VALID_COUNTS = (2, 3)
-THREE_VIEW_WALLS = ("B",)                       # walls that may use three viewpoints
-NOT_VALIDATED = "Not yet validated"
+THREE_VIEW_WALLS = ("A", "B")                  # walls that may use three viewpoints
 OPTION_LABEL = {2: "2 viewpoints (4 videos)", 3: "3 viewpoints (6 videos)"}
-WALL_A_THREE_MISSING = ("Three viewpoints for Wall A is not available. Wall A also measures the room height, and the three-viewpoint method has only been validated for the length of Wall B. "
-                        "Missing for Wall A: a three-viewpoint height reconstruction, an annotation scheme for it, and validation on real recordings.")
-WALL_B_THREE_HELP = ("Three viewpoints (left end, middle, right end of the wall) can measure a longer wall than two. It is an experimental method that was validated on one room; "
-                     "its result is always shown as approximate, with its quality checks.")
-CHANGE_WARNING = "Changing the number of viewpoints discards this wall's uploaded videos, frame selections, boundaries and result. The other wall and the calibration are kept."
+MEASUREMENT_NAME = {"A": "room width and height measurement", "B": "room length measurement"}      # visitor wording of the internal wall identifiers
+VIEWPOINT_GUIDANCE = ("Choose the number of viewpoints based on wall coverage. Use two when overlapping views can capture both ends of the wall. "
+                      "Use three when an additional central view is needed to connect them.")
+CHANGE_WARNING = ("Changing the number of viewpoints discards the uploaded videos, frame selections, boundaries and result of this measurement. "
+                  "The other measurement and the calibration are kept.")
 ROLE = {1: "left end", 2: "middle", 3: "right end"}
+_HEADINGS = {2: ("Left End of Wall", "Right End of Wall"), 3: ("Left End of Wall", "Center of Wall", "Right End of Wall")}
+
+
+def upload_heading(viewpoint: int, n_viewpoints: int) -> str:
+    return f"Viewpoint {viewpoint} — {_HEADINGS[n_viewpoints][viewpoint - 1]}"
 
 
 def allowed(wall: str, n: int) -> bool:
@@ -31,7 +35,7 @@ def refusal(wall: str, n: int) -> str | None:
     if n not in VALID_COUNTS:
         return "A wall uses 2 or 3 stereo viewpoints."
     if n == 3 and wall not in THREE_VIEW_WALLS:
-        return WALL_A_THREE_MISSING
+        return "Three viewpoints are not available for this measurement."
     return None
 
 

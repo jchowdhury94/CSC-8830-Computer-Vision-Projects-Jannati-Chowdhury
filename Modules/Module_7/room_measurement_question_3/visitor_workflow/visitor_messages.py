@@ -1,4 +1,4 @@
-"""F8.31C-1C: visitor-facing wording for every reconstruction failure code and every advisory warning (DATA ONLY: no mathematics, no Streamlit, no thresholds).
+"""visitor-facing wording for every reconstruction failure code and every advisory warning (DATA ONLY: no mathematics, no Streamlit, no thresholds).
 
 Kept apart from the reconstruction backend on purpose: wording can change without touching a decision.  Nothing here changes a measured dimension, a Method J
 success / failure decision, or a status.  It is looked up AFTER the decision was made and attached to the record; the technical ``code`` and ``message`` are
@@ -15,15 +15,15 @@ FAILURE_TEXT = {
     "OWNERSHIP_MISMATCH": ("These inputs belong to another session and were not used.", "Start again from your own session."),
     "CALIBRATION_NOT_ACCEPTED": ("There is no accepted stereo calibration.", "Complete and accept the calibration first."),
     "CALIBRATION_INVALID": ("The accepted calibration is not a valid stereo calibration.", "Calibrate again."),
-    "CALIBRATION_CHANGED": ("The calibration changed after the frames were chosen.", "Choose the frames and mark the wall boundaries again."),
+    "CALIBRATION_CHANGED": ("The calibration changed after the frames were chosen.", "Mark the wall boundaries again."),
     "CALIBRATION_INCONSISTENT": ("The calibration record does not agree with itself, so nothing was measured.", "Calibrate again."),
     "BASELINE_INVALID": ("The measured distance between the two cameras is missing or not a positive number.", "Enter the baseline again and recalibrate."),
     "CALIBRATION_VIDEO_SIZE_MISMATCH": ("The room videos do not have the frame size and orientation of the calibration. Nothing is resized.", "Record the room at the same setting used for calibration."),
     "UPLOAD_EXPIRED": ("An uploaded video is no longer available because it expired.", "Upload the four room videos again."),
-    "VIDEO_REPLACED": ("A room video was replaced after the frames were chosen.", "Choose the frames and mark the wall boundaries again."),
+    "VIDEO_REPLACED": ("A room video was replaced after the frames were chosen.", "Mark the wall boundaries again."),
     "VIDEO_HASH_MISMATCH": ("A stored room video no longer matches what was uploaded.", "Upload that video again."),
     "FRAME_SET_COUNT": ("The method needs exactly five frame sets.", "Prepare five frame sets."),
-    "TOO_FEW_USABLE_SETS": ("Too few frame sets could be used: the wall boundaries could not be found in enough of them.", "Mark the six boundaries again on clearer, well-lit edges, or choose different frames."),
+    "TOO_FEW_USABLE_SETS": ("Too few frame sets could be used: the wall boundaries could not be found in enough of them.", "Mark the six boundaries again on clearer, well-lit edges, or record again."),
     "FRAME_SET_INCOMPLETE": ("A frame set is incomplete.", "Choose and confirm a left and a right frame for each viewpoint."),
     "FRAMES_NOT_EXTRACTED": ("A confirmed frame has not been extracted yet.", "Go back to the frame step and confirm the frames."),
     "FRAME_STALE": ("A stored frame no longer matches the one you selected.", "Select the frames again."),
@@ -33,7 +33,7 @@ FAILURE_TEXT = {
     "ANNOTATION_INVALID": ("A wall boundary cannot be used.", "Mark it again."),
     "REQUEST_INVALID": ("The measurement request is incomplete.", "Go back and check each step."),
     "INPUT_NO_FRAME_SETS": ("No frame sets were provided.", "Choose the frames again."),
-    "INPUT_MALFORMED_FRAME_SET": ("The image matches of a frame set could not be used because there were too few or they were malformed.", "Choose frames with more textured floor and wall."),
+    "INPUT_MALFORMED_FRAME_SET": ("The image matches of a frame set could not be used because there were too few or they were malformed.", "Record again with more textured floor and wall."),
     "INPUT_LINES_MISSING": ("A wall boundary line is missing for a frame set.", "Mark the wall boundaries again."),
     "INPUT_IMAGE_SIZE_MISMATCH": ("Your calibration and frames are not consistent with each other.", "Calibrate again or choose the frames again."),
     "INPUT_INVALID_CALIBRATION": ("Your calibration and frames are not consistent with each other.", "Calibrate again or choose the frames again."),
@@ -41,24 +41,24 @@ FAILURE_TEXT = {
     "BASELINE_CHANGED_UNLABELLED": ("Your calibration and frames are not consistent with each other.", "Calibrate again or choose the frames again."),
     # ---- the original Method J rejected the data (method_j): nothing was measured
     "FEATURE_MATCHING_FAILED": ("The cameras did not see enough of the same floor and wall texture.", "Re-record with textured surfaces and overlapping views."),
-    "POSE_DEGENERATE_UNRECOVERABLE": ("The relative position of the two cameras could not be determined reliably from these images.", "Choose frames with more shared, textured background."),
-    "POSE_JOINT_NOT_CONVERGED": ("The camera position estimate did not settle on these images.", "Choose different frames, or record again with more overlap."),
+    "POSE_DEGENERATE_UNRECOVERABLE": ("The relative position of the two cameras could not be determined reliably from these images.", "Record again with more shared, textured background."),
+    "POSE_JOINT_NOT_CONVERGED": ("The camera position estimate did not settle on these images.", "Record again with more overlap."),
     "POSE_JOINT_SCALE_ABOVE_LIMIT": ("The images and the calibration disagree more than the method allows.", "Check that the room was recorded at the calibrated setting, or calibrate again."),
-    "DATASET_BUILD_FAILED": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Choose different frames."),
-    "POSE_SOLVER_EXCEPTION": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Choose different frames."),
-    "POSE_NON_FINITE": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Choose different frames."),
-    "TRIANGULATION_FAILED": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Choose different frames."),
-    "FLOOR_PLANE_FAILED": ("The floor could not be found in one of the frame sets.", "Choose frames where the floor is clearly visible."),
-    "REGISTRATION_FAILED": ("The two viewpoints could not be joined.", "Choose frames with more shared background."),
-    "WALL_RECONSTRUCTION_FAILED": ("The wall edges could not be reconstructed from these frames.", "Mark the boundaries again or choose different frames."),
-    "GEOMETRY_FAILED": ("The wall edges could not be reconstructed from these frames.", "Mark the boundaries again or choose different frames."),
-    "NO_USABLE_FRAME_SETS": ("No frame set could be reconstructed, so no dimension was computed.", "Choose different frames or record again."),
-    "WIDTH_UNAVAILABLE": ("No width could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
-    "HEIGHT_UNAVAILABLE": ("No height could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
-    "width_not_finite": ("No valid width could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
-    "width_not_positive": ("No valid width could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
-    "height_not_finite": ("No valid height could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
-    "height_not_positive": ("No valid height could be computed from these frame sets.", "Choose different frames or mark the boundaries again."),
+    "DATASET_BUILD_FAILED": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Record the room videos again."),
+    "POSE_SOLVER_EXCEPTION": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Record the room videos again."),
+    "POSE_NON_FINITE": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Record the room videos again."),
+    "TRIANGULATION_FAILED": ("The camera geometry could not be computed from these images. Nothing was concluded about your room.", "Record the room videos again."),
+    "FLOOR_PLANE_FAILED": ("The floor could not be found in one of the frame sets.", "Record again with the floor clearly visible."),
+    "REGISTRATION_FAILED": ("The two viewpoints could not be joined.", "Record again with more shared background."),
+    "WALL_RECONSTRUCTION_FAILED": ("The wall edges could not be reconstructed from these frames.", "Review the boundaries, or record again."),
+    "GEOMETRY_FAILED": ("The wall edges could not be reconstructed from these frames.", "Review the boundaries, or record again."),
+    "NO_USABLE_FRAME_SETS": ("No frame set could be reconstructed, so no dimension was computed.", "Record the room videos again."),
+    "WIDTH_UNAVAILABLE": ("No width could be computed from these frame sets.", "Review the boundaries, or record again."),
+    "HEIGHT_UNAVAILABLE": ("No height could be computed from these frame sets.", "Review the boundaries, or record again."),
+    "width_not_finite": ("No valid width could be computed from these frame sets.", "Review the boundaries, or record again."),
+    "width_not_positive": ("No valid width could be computed from these frame sets.", "Review the boundaries, or record again."),
+    "height_not_finite": ("No valid height could be computed from these frame sets.", "Review the boundaries, or record again."),
+    "height_not_positive": ("No valid height could be computed from these frame sets.", "Review the boundaries, or record again."),
     # ---- the machine could not finish (worker_resource): nothing was concluded about the room
     "WORKER_TIMEOUT": ("The measurement took too long and was stopped. Nothing was concluded about your room.", "Try again later."),
     "WORKER_MEMORY_LIMIT": ("The measurement needed more memory than this server allows and was stopped. Nothing was concluded about your room.", "Try again later; if it repeats, the frames may be too large for this server."),
@@ -73,30 +73,30 @@ FAILURE_TEXT = {
     "INTERNAL_ERROR": ("An internal error stopped the measurement. Nothing was concluded about your room.", "Try again."),
 }
 
-GENERIC_FAILURE = ("The measurement could not be completed. Nothing was concluded about your room.", "Try again, or choose different frames.")
+GENERIC_FAILURE = ("The measurement could not be completed. Nothing was concluded about your room.", "Try again, or record the room videos again.")
 
 # advisory flag -> (what it means, why it may affect reliability, what the visitor can do, can the visitor act?).  ADVISORY ONLY: no number or decision depends on it.
 WARNING_TEXT = {
     "POSE_LOW_INLIER_FRACTION": (
         "Only a small share of the image matches agreed on the camera geometry.",
         "A weaker camera fit can shift every dimension that depends on it.",
-        "Re-record or choose frames with more textured floor and wall in both views.", True),
+        "Record again with more textured floor and wall in both views.", True),
     "REGISTRATION_FEW_INLIERS": (
         "Few points were shared between the two viewpoints when they were joined.",
         "With little shared evidence the join of the two views is less certain.",
-        "Choose frames where the two viewpoints see more of the same background.", True),
+        "Record again so the two viewpoints see more of the same background.", True),
     "REGISTRATION_LOW_INLIER_FRACTION": (
         "Only a small share of the shared points fitted the join of the two viewpoints.",
         "A poor fit between the viewpoints makes the combined geometry less reliable.",
-        "Choose frames with more overlap, or frames where nothing moved between recordings.", True),
+        "Record again with more overlap and nothing moving between recordings.", True),
     "REGISTRATION_HIGH_RMS": (
         "The two viewpoints joined less tightly than usual.",
         "A looser join can distort the distance between the wall ends.",
-        "Choose frames with more shared background and check that the scene did not change between recordings.", True),
+        "Record again with more shared background, keeping the scene unchanged between recordings.", True),
     "SOME_FRAME_SETS_FAILED": (
         "Some frame sets could not be used; the result comes from the remaining sets.",
         "Fewer sets means less cross-checking between sets.",
-        "Choose better frames for the sets that failed, then measure again.", True),
+        "Review the boundaries of the sets that failed, or record again.", True),
     "SET_DIMENSION_MISSING": (
         "Some frame sets gave a width or a height but not both.",
         "Each dimension is averaged over fewer sets than the others.",
@@ -104,12 +104,12 @@ WARNING_TEXT = {
     "DIMENSION_PARTIAL": (
         "Only one dimension (the width or the height) could be computed.",
         "The other dimension is not available, so the wall is not fully measured.",
-        "Mark the missing wall edges again or choose frames that show them clearly.", True),
+        "Mark the missing wall edges again, or record them more clearly.", True),
 }
 GENERIC_WARNING = (
     "The checks flagged something about this result.",
     "The result may be less reliable than usual.",
-    "Treat the numbers as indicative only, or measure again with different frames.", False)
+    "Treat the numbers as indicative only.", False)
 
 QUESTIONABLE_SUMMARY = "A result was computed, but the checks flagged it. Treat it as indicative only; no accuracy is claimed."
 NO_CLAIMS = "Estimates only: no confidence interval and no guaranteed accuracy."
@@ -119,12 +119,14 @@ NO_CLAIMS = "Estimates only: no confidence interval and no guaranteed accuracy."
 # The quality checks of ``room_measurement.three_view_quality`` are PROVISIONAL engineering checks, not validated accuracy guarantees; this wording says so where it matters.
 _TV_RECORD = "Record the three viewpoints again so that neighbouring views overlap by at least half of the frame and share textured floor and wall areas."
 THREE_VIEW_FAILURE_TEXT = {
-    "THREE_VIEW_INSUFFICIENT_EVIDENCE": ("Fewer than two frame sets gave a usable reconstruction, so no length is reported.", "Choose different frames, mark the corners again, or record again with more overlap between the viewpoints."),
-    "POSE_DEGENERATE": ("The relative position of the two cameras could not be determined reliably in one viewpoint.", "Choose frames with more textured background or record that viewpoint again."),
-    "POSE_RESIDUAL": ("The two cameras of one viewpoint do not fit the calibration well enough in this frame set.", "Check that both cameras recorded at the calibrated setting, or choose different frames."),
-    "POSE_INLIERS": ("Too few image matches agreed on the camera geometry of one viewpoint.", "Choose frames with more textured floor and wall."),
-    "POSE_DEPTH": ("The camera geometry of one viewpoint puts many points behind the cameras.", "Choose different frames or record that viewpoint again."),
-    "POSE_FEW_MATCHES": ("Too few image matches between the two cameras of one viewpoint.", "Choose frames with more textured floor and wall."),
+    "THREE_VIEW_INSUFFICIENT_EVIDENCE": ("Fewer than two frame sets gave a usable reconstruction, so no length is reported.", "Review the corner boundaries, or record again with more overlap between the viewpoints."),
+    "THREE_VIEW_HEIGHT_UNAVAILABLE": ("The room height could not be reconstructed, so no width and height are reported.",
+                                      "Mark the right-camera ceiling line at both wall ends again, close to the corner, or record again with the upper wall corners visible in the right camera."),
+    "POSE_DEGENERATE": ("The relative position of the two cameras could not be determined reliably in one viewpoint.", "Record that viewpoint again with more textured background."),
+    "POSE_RESIDUAL": ("The two cameras of one viewpoint do not fit the calibration well enough in this frame set.", "Check that both cameras recorded at the calibrated setting, or record again."),
+    "POSE_INLIERS": ("Too few image matches agreed on the camera geometry of one viewpoint.", "Record again with more textured floor and wall."),
+    "POSE_DEPTH": ("The camera geometry of one viewpoint puts many points behind the cameras.", "Record that viewpoint again."),
+    "POSE_FEW_MATCHES": ("Too few image matches between the two cameras of one viewpoint.", "Record again with more textured floor and wall."),
     "REG_FEW_INLIERS": ("Too few points were shared between two viewpoints to join them.", _TV_RECORD),
     "REG_INLIER_FRACTION": ("Too small a share of the shared points fitted the join of two viewpoints.", _TV_RECORD),
     "REG_RMS": ("Two viewpoints could not be joined tightly enough.", _TV_RECORD + " Check that nothing moved between the recordings."),
@@ -132,21 +134,21 @@ THREE_VIEW_FAILURE_TEXT = {
     "REG_PAIRS": ("Two viewpoints share too few usable points to be joined.", _TV_RECORD),
     "FLOOR_FIT": ("The floor could not be fitted reliably in one viewpoint.", "Make sure a large, evenly lit part of the floor is visible in every viewpoint."),
     "FLOOR_FEW_POINTS": ("Too little of the floor was visible in one viewpoint.", "Make sure a large, evenly lit part of the floor is visible in every viewpoint."),
-    "FLOOR_ANGLE": ("The floors seen from different viewpoints disagree too much to be the same floor.", "Choose different frames or record again; check that the cameras were not moved between recordings."),
+    "FLOOR_ANGLE": ("The floors seen from different viewpoints disagree too much to be the same floor.", "Record again; check that the cameras were not moved between recordings."),
     "CORNER_DIRECTION": ("A wall corner you marked does not come out vertical in 3D.", "Mark the corner edge again with the two points far apart and exactly on the edge in both cameras."),
-    "CORNER_OFF_FLOOR": ("A wall corner does not land on the floor of the other viewpoints.", "Mark the corner edges again, or choose different frames."),
+    "CORNER_OFF_FLOOR": ("A wall corner does not land on the floor of the other viewpoints.", "Mark the corner edges again."),
     "LENGTH_NOT_HORIZONTAL": ("The two wall ends are at very different heights, so the length is not a floor distance.", "Check that the left and right corners are the two ends of the same wall."),
     "LENGTH_OUT_OF_RANGE": ("The computed length is outside the plausible range for a room wall.", "Check that all three viewpoints show the same wall and that the corners were marked at its ends."),
-    "LENGTH_INVALID": ("No valid length could be computed.", "Check the corners and choose different frames."),
-    "RECONSTRUCTION_FAILED": ("This frame set could not be reconstructed.", "Choose different frames or mark the corners again."),
+    "LENGTH_INVALID": ("No valid length could be computed.", "Check the marked corners."),
+    "RECONSTRUCTION_FAILED": ("This frame set could not be reconstructed.", "Mark the corners again, or record again."),
 }
 # the same codes as advisory warnings: (what it means, why it may affect reliability, what the visitor can do, can the visitor act?)
 THREE_VIEW_WARNING_TEXT = {
     "POSE_RESIDUAL": ("One viewpoint's two cameras fit the calibration less tightly than usual.", "A looser fit can shift the length.", "Check that both cameras recorded at the calibrated setting.", True),
-    "POSE_INLIERS": ("Only some of the image matches agreed on one viewpoint's camera geometry.", "A weaker camera fit can shift the length.", "Choose frames with more textured floor and wall.", True),
-    "POSE_DEPTH": ("Some points of one viewpoint fell behind the cameras.", "The camera geometry of that viewpoint is less certain.", "Choose different frames.", True),
-    "POSE_FEW_MATCHES": ("One viewpoint had fewer image matches than usual.", "A weaker camera fit can shift the length.", "Choose frames with more textured floor and wall.", True),
-    "POSE_FALLBACK_START": ("One viewpoint's camera geometry needed a fallback starting point.", "The fit was reached less directly than usual.", "Check the previews of that viewpoint; choose different frames if unsure.", True),
+    "POSE_INLIERS": ("Only some of the image matches agreed on one viewpoint's camera geometry.", "A weaker camera fit can shift the length.", "Record again with more textured floor and wall.", True),
+    "POSE_DEPTH": ("Some points of one viewpoint fell behind the cameras.", "The camera geometry of that viewpoint is less certain.", "Record the room videos again.", True),
+    "POSE_FEW_MATCHES": ("One viewpoint had fewer image matches than usual.", "A weaker camera fit can shift the length.", "Record again with more textured floor and wall.", True),
+    "POSE_FALLBACK_START": ("One viewpoint's camera geometry needed a fallback starting point.", "The fit was reached less directly than usual.", "Check the previews of that viewpoint.", True),
     "REG_FEW_INLIERS": ("Fewer points than usual were shared between two viewpoints.", "With little shared evidence the join of the views is less certain.", _TV_RECORD, True),
     "REG_INLIER_FRACTION": ("A smaller share of the shared points fitted the join of two viewpoints.", "A poorer join makes the combined geometry less reliable.", _TV_RECORD, True),
     "REG_RMS": ("Two viewpoints joined less tightly than usual.", "A looser join can distort the distance between the wall ends.", _TV_RECORD, True),
@@ -157,9 +159,9 @@ THREE_VIEW_WARNING_TEXT = {
     "FLOOR_FEW_POINTS": ("Less of the floor was visible than usual in one viewpoint.", "The floor is used to place the wall corners.", "Make sure a large part of the floor is visible.", True),
     "FLOOR_ANGLE": ("The floors seen from different viewpoints do not line up perfectly.", "Small disagreements between the viewpoints can shift the length.", "Check that the cameras were not moved between recordings.", True),
     "CORNER_DIRECTION": ("A wall corner you marked comes out slightly off vertical in 3D.", "The corner position, and so the length, is less certain.", "Mark the corner edge again with the two points far apart and exactly on the edge.", True),
-    "CORNER_OFF_FLOOR": ("A wall corner does not land exactly on the floor of the other viewpoints.", "The corner position, and so the length, is less certain.", "Mark the corner edges again, or choose different frames.", True),
+    "CORNER_OFF_FLOOR": ("A wall corner does not land exactly on the floor of the other viewpoints.", "The corner position, and so the length, is less certain.", "Mark the corner edges again.", True),
     "LENGTH_NOT_HORIZONTAL": ("The two wall ends are at slightly different heights.", "The length may include a small vertical component.", "Check that the left and right corners are the two ends of the same wall.", True),
-    "FRAME_SPREAD": ("The frame sets disagree with each other more than expected.", "Individual frame results differ, so the average is less certain.", "Choose different frames or record again.", True),
+    "FRAME_SPREAD": ("The frame sets disagree with each other more than expected.", "Individual frame results differ, so the average is less certain.", "Record the room videos again.", True),
     "THREE_VIEW_SETS_EXCLUDED": ("Some frame sets were not used because their corners were not all marked.", "Fewer frame sets means less cross-checking.", "Mark the four wall corners in those frame sets to include them.", True),
 }
 assert not (set(THREE_VIEW_FAILURE_TEXT) & set(FAILURE_TEXT)) and not (set(THREE_VIEW_WARNING_TEXT) & set(WARNING_TEXT)), "three-viewpoint wording must not shadow an existing entry"

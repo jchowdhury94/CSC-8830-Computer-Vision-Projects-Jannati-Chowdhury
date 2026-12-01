@@ -10,13 +10,11 @@
  "ground_truth_used": false,
  "reproduces_committed_estimate": true,
  "bytes": {
-  "view1_stereo_pair.jpg": 154851,
-  "view1_boundaries_corners.jpg": 160941,
-  "view2_stereo_pair.jpg": 149316,
-  "view2_boundaries_corners.jpg": 154696,
+  "view1_boundaries_corners.jpg": 161426,
+  "view2_boundaries_corners.jpg": 155134,
   "overlapping_views.jpg": 152024
  },
- "total_bytes": 771828,
+ "total_bytes": 468584,
  "n_cross_view_matches_total": 1652,
  "n_cross_view_matches_drawn": 24,
  "corners_drawn_in_frame": {
@@ -45,7 +43,7 @@
   "observed": "cyan dots: automatically located edge points near manually seeded boundaries",
   "fitted": "yellow lines: robust line fits through the observed edge points",
   "inferred": "red diamonds (labels end with *): corners computed geometrically (a corner outside a camera's frame is not drawn)",
-  "matches": "green: sample of cross-view SIFT matches between the two left-camera placements"
+  "matches": "green: sample of cross-view SIFT matches between the two left-camera viewpoints"
  },
  "note": "Grayscale frames undistorted with the Recipe A intrinsics, downscaled to 480 px per panel; derived from the original videos, which are not modified."
 }

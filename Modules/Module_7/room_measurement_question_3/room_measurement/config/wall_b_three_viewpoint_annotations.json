@@ -1,0 +1,580 @@
+{
+ "annotations": [
+  {
+   "viewpoint": "V1",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_1.MOV",
+   "frame_index": 60,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1761.68,
+     388.85
+    ],
+    [
+     1820.74,
+     2200.79
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1812.9014633742584,
+   "angle_from_vertical_deg": 178.1332428183773,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 60,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1426.33,
+     799.55
+    ],
+    [
+     1460.63,
+     1910.04
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1111.0171772965937,
+   "angle_from_vertical_deg": 178.2309849600007,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V2",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_2.MOV",
+   "frame_index": 60,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     127.9,
+     525.42
+    ],
+    [
+     1970.56,
+     534.21
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1842.6796677594493,
+   "angle_from_vertical_deg": 90.2733308137767,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 60,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     260.96,
+     802.2
+    ],
+    [
+     212.85,
+     1611.69
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 810.9192150055343,
+   "angle_from_vertical_deg": -176.5986750826667,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_3.MOV",
+   "frame_index": 60,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     457.02,
+     469.41
+    ],
+    [
+     430.04,
+     1351.56
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 882.5704172543524,
+   "angle_from_vertical_deg": -178.24821915461553,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 60,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     369.72,
+     760.82
+    ],
+    [
+     1864.11,
+     488.73
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "orientation_warning": "",
+   "length_px": 1518.9548963938448,
+   "angle_from_vertical_deg": 79.68103083506618
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 60,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     275.75,
+     483.07
+    ],
+    [
+     1354.27,
+     681.51
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1096.624120770118,
+   "angle_from_vertical_deg": 100.42526765237892,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_1.MOV",
+   "frame_index": 150,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1766.67,
+     363.88
+    ],
+    [
+     1817.52,
+     1941.68
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1578.618458900679,
+   "angle_from_vertical_deg": 178.1539980365878,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 150,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1429.54,
+     863.78
+    ],
+    [
+     1471.69,
+     2199.99
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1336.880651200525,
+   "angle_from_vertical_deg": 178.19298872683476,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 150,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     1161.27,
+     647.89
+    ],
+    [
+     396.08,
+     506.09
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 778.2215965480723,
+   "angle_from_vertical_deg": -79.50167270320641,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V2",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_2.MOV",
+   "frame_index": 150,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     634.07,
+     526.91
+    ],
+    [
+     1959.84,
+     534.49
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1325.7915612842944,
+   "angle_from_vertical_deg": 90.32743355595923,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 150,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     256.62,
+     832.1
+    ],
+    [
+     216.85,
+     1525.71
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "orientation_warning": "",
+   "length_px": 694.7503158026836,
+   "angle_from_vertical_deg": -176.71846271215716
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_3.MOV",
+   "frame_index": 150,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     456.75,
+     539.29
+    ],
+    [
+     431.89,
+     1273.15
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 734.2715175650688,
+   "angle_from_vertical_deg": -178.0602426666194,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 150,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     291.79,
+     773.03
+    ],
+    [
+     1170.82,
+     617.31
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 892.7096887256619,
+   "angle_from_vertical_deg": 79.95441886331254,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_1.MOV",
+   "frame_index": 240,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1765.5,
+     363.93
+    ],
+    [
+     1809.45,
+     1701.87
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "orientation_warning": "",
+   "length_px": 1338.6585653853374,
+   "angle_from_vertical_deg": 178.1184531569969
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 240,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "left_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     1426.61,
+     828.9
+    ],
+    [
+     1454.34,
+     1755.57
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 927.0813153170448,
+   "angle_from_vertical_deg": 178.2858440142215,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V1",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_1.MOV",
+   "frame_index": 240,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     1344.98,
+     680.3
+    ],
+    [
+     413.61,
+     509.2
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 946.9615425486721,
+   "angle_from_vertical_deg": -79.59038228090773,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V2",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_2.MOV",
+   "frame_index": 240,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     186.49,
+     525.57
+    ],
+    [
+     1905.78,
+     533.6
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1719.3091575965082,
+   "angle_from_vertical_deg": 90.2675592219423,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 240,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     255.25,
+     846.29
+    ],
+    [
+     214.37,
+     1560.03
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 714.908211648979,
+   "angle_from_vertical_deg": -176.7220358701046,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "left",
+   "camera_name": "iPhone Air (left)",
+   "video": "left_air_2_3.MOV",
+   "frame_index": 240,
+   "boundary": "corner",
+   "orientation": "vertical",
+   "role": "right_wall_corner",
+   "status": "done",
+   "points": [
+    [
+     453.82,
+     587.13
+    ],
+    [
+     431.75,
+     1259.99
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 673.2220391695266,
+   "angle_from_vertical_deg": -178.12098249701086,
+   "orientation_warning": ""
+  },
+  {
+   "viewpoint": "V3",
+   "camera": "right",
+   "camera_name": "iPhone 17 Pro Max (right)",
+   "video": "right_pro_2_3.MOV",
+   "frame_index": 240,
+   "boundary": "ceiling",
+   "orientation": "horizontal",
+   "role": "ceiling_wall_boundary",
+   "status": "done",
+   "points": [
+    [
+     588.57,
+     723.39
+    ],
+    [
+     2087.1,
+     451.42
+    ]
+   ],
+   "partially_hidden": false,
+   "note": "",
+   "validated_constraint": false,
+   "length_px": 1523.013459191224,
+   "angle_from_vertical_deg": 79.71318241028435,
+   "orientation_warning": ""
+  }
+ ],
+ "schema": "wall_b_three_viewpoint_annotations.v1",
+ "coordinate_space": "original 2160x3840 portrait video frame (auto-rotated as decoded by OpenCV), lens-DISTORTED, OpenCV convention (pixel centres at integers), x right, y down",
+ "notes": [
+  "Intrinsics K, D and the 225 mm baseline are NOT touched by this tool.",
+  "V2 ceiling line is collected separately for potential future constraints; it is not a validated geometric constraint.",
+  "Partially hidden corners: endpoints are two VISIBLE points on the same straight edge; no unseen floor intersection is invented.",
+  "status 'unavailable' means the boundary is completely invisible; no coordinates exist for it."
+ ],
+ "saved_at": "2026-11-20T20:58:33"
+}

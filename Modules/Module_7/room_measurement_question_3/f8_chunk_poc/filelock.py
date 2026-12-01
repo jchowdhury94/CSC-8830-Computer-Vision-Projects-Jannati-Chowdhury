@@ -1,4 +1,4 @@
-"""Stage F8.5: cross-process 'file in use' protection (NO Streamlit import).
+"""cross-process 'file in use' protection (NO Streamlit import).
 
 A reader (the calibration worker) takes a SHARED flock on every video file it reads and keeps it until it exits. The store takes a
 NON-BLOCKING EXCLUSIVE flock before it deletes a file: if any reader holds the file, the deletion is refused. The kernel drops a dead

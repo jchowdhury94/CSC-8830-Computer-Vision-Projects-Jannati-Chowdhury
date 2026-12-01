@@ -1,4 +1,8 @@
-"""General (un-rectified) stereo triangulation with Model B."""
+"""General (un-rectified) stereo triangulation.
+
+Inputs: corresponding left/right pixel coordinates and a calibration (K, D for each camera; R, T).  Output: 3D points in millimetres in the
+left-camera frame, from the undistorted rays with P_L = [I | 0] and P_R = [R | T] (cv2.triangulatePoints).
+"""
 import cv2
 import numpy as np
 

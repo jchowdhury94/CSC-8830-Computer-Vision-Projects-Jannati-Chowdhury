@@ -1,18 +1,18 @@
-"""Stage F8.15: hand-off of an F8 Cloud calibration RESULT to the F6 room-measurement workflow.  Presentation-independent (NO Streamlit import), standard library only.
+"""hand-off of an application Cloud calibration RESULT to the core workflow room-measurement workflow.  Presentation-independent (NO Streamlit import), standard library only.
 
 What it does
-    F8 writes one JSON document per calibration job (``f8.calibration_result/1`` or ``/2``, see ``f8_chunk_poc/result_store.build_result_document``).
-    This module validates that document, applies the visitor's explicit-acceptance rules and returns the Stage A input contract
+    the application writes one JSON document per calibration job (``f8.calibration_result/1`` or ``/2``, see ``f8_chunk_poc/result_store.build_result_document``).
+    This module validates that document, applies the visitor's explicit-acceptance rules and returns the calibration adapter input contract
     (K1, D1, K2, D2, image_size_wh, capture_mode, baseline_mm) that ``F6Session.import_calibration`` consumes.
 
 What it does NOT do
-    * No calibration or geometry mathematics (the contract was produced by the unchanged F7 ``contract_from_model``); nothing is recomputed or re-estimated.
+    * No calibration or geometry mathematics (the contract was produced by the unchanged calibration solver ``contract_from_model``); nothing is recomputed or re-estimated.
     * It never invents values: a missing or malformed field is an error, never a default.  Capture-mode provenance is carried over, never guessed.
-    * It does not accept a bare contract / Phase 1 file (F6's own importer, ``f6_core.parse_calibration_json``, already handles those).
+    * It does not accept a bare contract / original-estimator file (core workflow's own importer, ``f6_core.parse_calibration_json``, already handles those).
 
-Baseline rule (same semantics as F7 ``contract_from_model`` / ``assess``)
-    The visitor-MEASURED baseline wins when one is supplied here, or was entered for the F8 job; otherwise the calibrated |T| stored in the contract is used.
-    The other value is kept for display; a >5 % disagreement is reported as a concern.  F6 scales by the baseline it is given (the model's own T is not used).
+Baseline rule (same semantics as calibration solver ``contract_from_model`` / ``assess``)
+    The visitor-MEASURED baseline wins when one is supplied here, or was entered for the application job; otherwise the calibrated |T| stored in the contract is used.
+    The other value is kept for display; a >5 % disagreement is reported as a concern.  core workflow scales by the baseline it is given (the model's own T is not used).
 
 Acceptance rule (same as ``CalibrationWizard.accept``)
     GOOD -> may be accepted.  QUESTIONABLE -> only with ``acknowledged=True``.  FAILED, an unfinished job, a benchmark document, or anything malformed -> never.
@@ -28,7 +28,7 @@ from numbers import Real
 from typing import Mapping
 
 SCHEMA = "f8.calibration_result/1"                 # kept: the original schema constant (callers compare against it)
-SCHEMA_V2 = "f8.calibration_result/2"              # F8.29: adds ``calibration_observations``
+SCHEMA_V2 = "f8.calibration_result/2"              # Adds ``calibration_observations``
 SUPPORTED_SCHEMAS = (SCHEMA, SCHEMA_V2)
 
 
@@ -40,13 +40,13 @@ def _observation_module():
     return m
 GOOD, QUESTIONABLE, FAILED = "GOOD", "QUESTIONABLE", "FAILED"
 BASELINE_DISAGREE_WARN = 0.05                      # same threshold as f7_calibration.BASELINE_DISAGREE_WARN
-BASELINE_RANGE_MM = (10.0, 2000.0)                 # same range the F7 wizard accepts for a measured baseline
+BASELINE_RANGE_MM = (10.0, 2000.0)                 # same range the calibration solver wizard accepts for a measured baseline
 MAX_DOCUMENT_BYTES = 8 * 1024 * 1024               # F8's own result cap (ResultStore max_bytes)
 CONTRACT_FIELDS = ("K1", "D1", "K2", "D2", "image_size_wh", "capture_mode", "baseline_mm")
 
 
 class HandoffError(ValueError):
-    """The F8 result cannot be handed to F6.  ``problems`` is a list of dict(code, message); ``str()`` joins the messages."""
+    """The application result cannot be handed to core workflow.  ``problems`` is a list of dict(code, message); ``str()`` joins the messages."""
 
     def __init__(self, problems):
         self.problems = [dict(code=c, message=m) for c, m in problems]
@@ -72,7 +72,7 @@ def _matrix(v, shape) -> bool:
 
 @dataclass(frozen=True)
 class Handoff:
-    """A validated F8 result, ready for review.  ``accept`` is the only way to obtain the contract for F6."""
+    """A validated the application result, ready for review.  ``accept`` is the only way to obtain the contract for core workflow."""
     level: str
     headline: str | None
     concerns: tuple
@@ -83,7 +83,7 @@ class Handoff:
     image_size_wh: tuple
     job_id: str | None
     _contract: dict = field(repr=False)
-    observations_available: bool = False            # F8.29: True only for a /2 result whose retained corner observations passed validation
+    observations_available: bool = False            # True only for a /2 result whose retained corner observations passed validation
     uncertainty_note: str = "calibration uncertainty unavailable"
     _observations: dict | None = field(default=None, repr=False)
 
@@ -99,7 +99,7 @@ class Handoff:
         return self.level == GOOD or (self.level == QUESTIONABLE and bool(acknowledged))
 
     def accept(self, acknowledged: bool = False) -> dict:
-        """The visitor's explicit acceptance.  Returns a fresh copy of the Stage A contract for ``F6Session.import_calibration``."""
+        """The visitor's explicit acceptance.  Returns a fresh copy of the calibration adapter contract for ``F6Session.import_calibration``."""
         if self.level == FAILED:
             raise HandoffError([("FAILED_CALIBRATION", "A failed calibration cannot be used.")])
         if self.level == QUESTIONABLE and not acknowledged:
@@ -117,7 +117,7 @@ class Handoff:
 def _load(doc, problems):
     if isinstance(doc, (bytes, bytearray, str)):
         if len(doc) > MAX_DOCUMENT_BYTES:
-            problems.append(("DOCUMENT_TOO_LARGE", "The calibration file is too large to be an F8 result."))
+            problems.append(("DOCUMENT_TOO_LARGE", "The calibration file is too large."))
             return None
         try:
             doc = json.loads(doc)
@@ -131,20 +131,20 @@ def _load(doc, problems):
 
 
 def parse_f8_result(doc, *, measured_baseline_mm=None, expected_image_size_wh=None) -> Handoff:
-    """Validate an F8 result document (dict, JSON text or bytes) and return a ``Handoff``.  Raises ``HandoffError`` listing every problem found.
+    """Validate an application result document (dict, JSON text or bytes) and return a ``Handoff``.  Raises ``HandoffError`` listing every problem found.
 
     ``measured_baseline_mm``: the visitor's measured lens distance; overrides the baseline stored in the contract.
-    ``expected_image_size_wh``: [w, h] of the room videos, when known; a different calibration size is an error (F6 requires COMPATIBLE_METADATA)."""
+    ``expected_image_size_wh``: [w, h] of the room videos, when known; a different calibration size is an error (core workflow requires COMPATIBLE_METADATA)."""
     problems: list = []
     d = _load(doc, problems)
     if d is None:
         raise HandoffError(problems)
     if d.get("schema") not in SUPPORTED_SCHEMAS:
-        raise HandoffError([("UNRECOGNISED_SCHEMA", f"This is not an F8 calibration result (expected schema '{SCHEMA}' or '{SCHEMA_V2}'). A bare calibration file can be imported with the existing import option instead.")])
+        raise HandoffError([("UNRECOGNISED_SCHEMA", f"This file is not a supported calibration result and cannot be imported. Upload a saved calibration file.")])
     if d.get("mode") != "calibrate":
-        problems.append(("NOT_A_CALIBRATION", "This F8 result is not a full calibration (it is a benchmark or another kind of job)."))
+        problems.append(("NOT_A_CALIBRATION", "This file is not a full camera calibration."))
     if d.get("outcome") != "completed" or d.get("ok") is not True:
-        problems.append(("JOB_NOT_COMPLETED", f"The F8 job did not complete successfully (outcome: {d.get('outcome')})."))
+        problems.append(("JOB_NOT_COMPLETED", f"The calibration in this file did not complete successfully. Run the calibration again."))
     q = d.get("quality") if isinstance(d.get("quality"), Mapping) else {}
     level = q.get("level")
     if level == FAILED:
@@ -156,11 +156,11 @@ def parse_f8_result(doc, *, measured_baseline_mm=None, expected_image_size_wh=No
 
     c = d.get("contract")
     if not isinstance(c, Mapping):
-        problems.append(("CONTRACT_MISSING", "The result has no calibration contract (a failed or unfinished job does not produce one)."))
+        problems.append(("CONTRACT_MISSING", "The file contains no calibration values (a failed or unfinished calibration does not produce them)."))
         raise HandoffError(problems)
     missing = [k for k in CONTRACT_FIELDS if c.get(k) is None]
     if missing:
-        problems.append(("CONTRACT_MISSING_FIELD", f"The calibration contract is missing: {', '.join(missing)}."))
+        problems.append(("CONTRACT_MISSING_FIELD", f"The calibration file is missing: {', '.join(missing)}."))
         raise HandoffError(problems)
     for k in ("K1", "K2"):
         if not _matrix(c[k], (3, 3)):
@@ -183,12 +183,12 @@ def parse_f8_result(doc, *, measured_baseline_mm=None, expected_image_size_wh=No
         cam = cams.get(side) if isinstance(cams.get(side), Mapping) else None
         if cam is not None and cam.get("K") is not None and _matrix(c[kk], (3, 3)) and _matrix(cam["K"], (3, 3)) and any(
                 abs(a - b) > 1e-9 * max(1.0, abs(a)) for ra, rb in zip(c[kk], cam["K"]) for a, b in zip(ra, rb)):
-            problems.append(("INCONSISTENT_RESULT", f"The {side} camera matrix differs between the contract and the result's camera section; the file may have been edited."))
+            problems.append(("INCONSISTENT_RESULT", f"The {side} camera matrix differs between two sections of the file; the file may have been edited."))
     if sz is not None:
         for side in ("left", "right"):
             cs = (cams.get(side) or {}).get("image_size_wh") if isinstance(cams.get(side), Mapping) else None
             if cs is not None and list(cs) != list(sz):
-                problems.append(("IMAGE_SIZE_MISMATCH", f"The {side} camera was calibrated at {list(cs)} but the contract says {list(sz)}."))
+                problems.append(("IMAGE_SIZE_MISMATCH", f"The {side} camera was calibrated at {list(cs)} but the file also records {list(sz)}."))
         if expected_image_size_wh is not None:
             try:
                 want = [int(expected_image_size_wh[0]), int(expected_image_size_wh[1])]

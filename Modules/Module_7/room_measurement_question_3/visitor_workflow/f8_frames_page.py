@@ -1,20 +1,20 @@
-"""Stage F8.31D-6 page: automatic frames, six wall boundaries marked once, refinement in every frame set (Streamlit drawing only; every rule lives in ``room_frames`` / ``f8_visitor_service``).
+"""Frames page: automatic frames, six wall boundaries marked once, refinement in every frame set (Streamlit drawing only; every rule lives in ``room_frames`` / ``f8_visitor_service``).
 
-Three numbered step cards with sequential unlocking:  1 Select frames automatically  ->  2 Mark six wall boundaries (once)  ->  3 Review and continue.
+Three numbered section cards with sequential unlocking:  3.1 Automatic Frame Selection  ->  3.2 Wall Boundary Annotation (once)  ->  3.3 Review and Continue.
+Frames are chosen automatically only (no manual frame controls); boundaries are marked in a compact viewport with a magnified precision panel (``f8_precision``).
 This reproduces the ORIGINAL experiment: the frames come from the documented rule, and each boundary is ONE seed (two clicks) reused for all five frame sets and refined by the unchanged
 Method J line functions.  Session-state keys all start with ``f8i_``.  Previews are reduced copies for DISPLAY; clicks are always converted back to the original full-resolution frame
 (``f1core.View.click_to_full``) before anything is stored.  Nothing here runs feature matching, pose estimation or a measurement."""
 from __future__ import annotations
 
 import streamlit as st
-from PIL import Image
-from streamlit_image_coordinates import streamlit_image_coordinates
-
+import f8_measure_page as MP
+import f8_precision as PA
 import f8_ui_text as UT
+import f8_viewpoints as VPC
 import f8_walls as WL
 import f8_visitor_service as S
 import room_frames as RF
-import room_videos as RV
 from room_measurement import visitor_annotations as V
 
 F = S.F
@@ -22,11 +22,9 @@ f1 = F.f1core
 MODES = ("1 · Select frames automatically", "2 · Mark wall boundaries", "3 · Review and continue")          # the three step cards (the session key f8i_fs_mode records the current one)
 LINE_TEXT = {"corner": UT.LINE_HELP["corner"], "ceilF": UT.LINE_HELP["ceilF"]}
 LINE_STATUS_TEXT = {"ok": "Refined", "ok_warning": "Refined (check the line)", "failed": "Could not be refined", "not_run": "Not run"}
-STILL_RIG_TEXT = "Keep each camera pair still while you record: one boundary mark is reused in all five frame sets."
-LIMITS_TEXT = "Frames are chosen automatically. You confirm six wall boundaries once; the app refines them in all five frame sets."
 
 
-def boundary_svg(kind: str, camera: str) -> str:
+def boundary_svg(kind: str, camera: str, width: int = 190) -> str:
     """A small schematic that shows WHICH physical edge is meant (drawn in red).  A diagram of the idea, not of the visitor's room."""
     wall = "#2A2E37"; edge = "#C9363E"; line = "#9AA1AC"
     if kind == "corner":
@@ -35,7 +33,7 @@ def boundary_svg(kind: str, camera: str) -> str:
     else:
         body = (f"<polygon points='20,60 170,60 170,165 20,165' fill='{wall}' stroke='{line}'/><polygon points='20,60 40,22 150,22 170,60' fill='#14171C' stroke='{line}'/>"
                 f"<line x1='20' y1='60' x2='170' y2='60' stroke='{edge}' stroke-width='5'/><text x='60' y='52' fill='{edge}' font-size='11'>ceiling / wall</text>")
-    return (f"<svg viewBox='0 0 190 175' width='190' role='img' aria-label='Diagram: the {UT._LINE_KIND[kind].lower()} to mark is drawn in red' xmlns='http://www.w3.org/2000/svg'>{body}</svg>")
+    return (f"<svg viewBox='0 0 190 175' width='{int(width)}' role='img' aria-label='Diagram: the {UT._LINE_KIND[kind].lower()} to mark is drawn in red' xmlns='http://www.w3.org/2000/svg'>{body}</svg>")
 
 
 def _flash(msg):
@@ -52,16 +50,20 @@ def _try(fn, *a, **k):
     return None
 
 
-def _mode_default():
-    return st.session_state.setdefault("f8i_fs_mode", MODES[0])
-
-
 def _apply_pending_mode(ss):
     """A one-shot request (``f8i_fs_goto``) to record which step is current; consumed at the top of the next run.  Unknown values are ignored."""
     goto = ss.pop("f8i_fs_goto", None)
     if goto in MODES:
         ss["f8i_fs_mode"] = goto
     ss.setdefault("f8i_fs_mode", MODES[0])
+
+
+def calibration_notice(sess, ctx):
+    """The compact accepted-calibration line of Step 2 (values of the actual accepted calibration), with its advisory when it carries one."""
+    st.success(UT.accepted_calibration_line(ctx["baseline_mm"], ctx["image_size_wh"]))
+    advisory = UT.calibration_advisory(ctx["quality"], sess.accepted.concerns)
+    if advisory:
+        st.warning(advisory)
 
 
 def step_states(wf) -> dict:
@@ -108,9 +110,7 @@ def render_frames(svc, sess):
     with top:
         if ss.get("f8i_fs_msg"):
             st.warning(ss.pop("f8i_fs_msg"))
-        st.success(f"Accepted calibration · {UT.baseline_line(ctx['baseline_mm'], ctx.get('baseline_source'))} · Image {ctx['image_size_wh'][0]}×{ctx['image_size_wh'][1]} px · "
-                   "every selection below stays tied to it.")
-        st.markdown(LIMITS_TEXT)
+        calibration_notice(sess, ctx)
     states = step_states(wf)
     ss["f8i_fs_mode"] = current_mode(ss, wf)
     for n in (1, 2, 3):
@@ -126,6 +126,8 @@ def render_frames(svc, sess):
                 _step2(svc, sess, wf)
             else:
                 _step3(svc, sess, wf)
+        if n == 2:
+            scroll_if_requested("f8i_stepbox_f2")
 
 
 def _go_safe(sess, step):
@@ -135,16 +137,19 @@ def _go_safe(sess, step):
         st.session_state["f8i_msg"] = str(e)
 
 
-FS_TITLES = {1: "Select Frames Automatically", 2: "Confirm Wall Boundaries", 3: "Review and Continue"}
-FS_LOCK = {2: "Locked. The frames are selected first.", 3: "Locked. Confirm all six wall boundaries first."}
+FS_TITLES = {1: "Automatic Frame Selection", 2: "Wall Boundary Annotation", 3: "Review and Continue"}
+FS_LOCK = {2: "Locked. The frames are selected first.", 3: "Locked. Annotate all required wall boundaries first."}
 
 
-def _fs_head(n, state):
-    st.subheader(f"Part {n} · {FS_TITLES[n]}", anchor=False)
+def _fs_head(n, state, lock=None, note=None):
+    """The section heading and status line (shared with the three-viewpoint page): 3.1, 3.2, 3.3 of Step 3."""
+    st.subheader(f"3.{n} {FS_TITLES[n]}", anchor=False)
     if state == "locked":
-        st.caption(f":material/lock: {FS_LOCK[n]}")
+        st.caption(f":material/lock: {lock or FS_LOCK[n]}")
     elif state == "done":
         st.caption(":green[:material/check_circle: Completed]")
+    elif state == "ready":
+        st.caption(f":green[:material/check: Ready for Measurement] · {note}")
     else:
         st.caption(":red[:material/arrow_forward: Current step]")
 
@@ -154,15 +159,54 @@ def _auto_frames(wf):
     """Run the original frame rule once for this workflow.  ``f8i_fs_auto`` maps id(workflow) -> 'ok' | error text, so a rerun never repeats the (video-reading) work and a
     failure is shown with its reason until the visitor presses Try again."""
     ss = st.session_state; rec = ss.setdefault("f8i_fs_auto", {}); key = id(wf)
-    if wf.frames_ready() or key in rec or wf.pairs:
+    if wf.frames_ready() or rec.get(key) not in (None, "ok"):
         return
-    with st.spinner("Choosing five sharp frames from each video…"):
+    had = bool(wf.pairs)                                # e.g. one viewpoint's video was replaced: the other viewpoint keeps its pairs (the rule re-proposes the same indices, so its frames and marks stay)
+    with st.spinner(f"Choosing {wf.n_sets} sharp frames from each video…"):
         try:
             wf.auto_select(); rec[key] = "ok"
         except (RF.WorkflowError, S.ServiceError) as e:
             rec[key] = str(e)
-            for k in [k for k in wf.pairs]:
-                wf.drop_pair(*k)                       # nothing half-chosen is kept: no index was invented
+            if not had:
+                for k in [k for k in wf.pairs]:
+                    wf.drop_pair(*k)                   # nothing half-chosen is kept: no index was invented
+
+
+def frame_metrics(n_sets, n_videos, n_frames):
+    """Section 3.1: three compact figures, all from the actual selection."""
+    c = st.columns(3)
+    c[0].metric("Frame Sets", str(n_sets)); c[1].metric("Videos", str(n_videos)); c[2].metric("Selected Frames", str(n_frames))
+
+
+PREVIEW_MAX_H = 300          # selected-frame previews (display only; the scientific frames are never resized)
+PREVIEW_CSS = """<style>
+[class*="st-key-f8i_pv_"] [data-testid="stImage"] img { max-width: 100%; height: auto; }
+.f8i-pvcap { text-align: center; white-space: nowrap; font-size: 0.85rem; color: #9AA1AC; margin: -0.4rem 0 0.6rem; }
+</style>"""
+
+
+def frame_set_previews(key, n_sets, n_viewpoints, previews_of):
+    """ONE frame set at a time, grouped by viewpoint, left and right camera side by side, each centred in its column.  ``previews_of(i)`` -> {(viewpoint, side): (preview record,
+    video frame number)}.  The previews are the workflow's cached display copies; switching sets never re-reads a frame that was already previewed."""
+    ss = st.session_state
+    if ss.get(key) not in range(n_sets):
+        ss[key] = 0
+    i = st.segmented_control("Frame Set", list(range(n_sets)), key=key, format_func=lambda k: f"Set {k + 1}", required=True)
+    try:
+        with st.spinner("Preparing previews…"):
+            pv = previews_of(int(i))
+    except (RF.WorkflowError, S.ServiceError) as e:
+        st.error(str(e)); return
+    st.html(PREVIEW_CSS)
+    for vp in range(1, n_viewpoints + 1):
+        st.markdown(f"**{VPC.upload_heading(vp, n_viewpoints)}**")
+        cols = st.columns(2, gap="small")
+        for col, side in zip(cols, RF.SIDES):
+            rec, index = pv[(vp, side)]
+            pw, ph = rec.get("wh") or (1, 1)
+            with col, st.container(horizontal_alignment="center", key=f"f8i_pv_{key}_{vp}_{side}"):
+                st.image(rec["path"], width=max(1, int(round(PREVIEW_MAX_H * pw / max(ph, 1)))))
+                st.markdown(f"<div class='f8i-pvcap'>{side.title()} Camera · frame {index}</div>", unsafe_allow_html=True)
 
 
 def _step1(svc, sess, wf):
@@ -170,122 +214,82 @@ def _step1(svc, sess, wf):
     if err not in (None, "ok") and not wf.frames_ready():
         st.markdown(UT.line("bad", "The frames could not be selected automatically."))
         st.markdown(f"**Reason:** {err}")
-        st.markdown("**What to do:** check that all four videos are valid and long enough (at least five frames each), and that they are recorded at the calibrated size. You can try again, "
-                    "or switch on **Change Frames** below to choose frames yourself.")
+        st.markdown(f"**What to do:** check that all {len(RF.VIEWPOINTS) * len(RF.SIDES)} videos are valid, long enough (at least {wf.n_sets} frames each) and recorded at the calibrated size, "
+                    "then try again.")
         if st.button("Try again", key="f8i_fs_retry", type="primary"):
             rec.pop(id(wf), None); st.rerun()
-    elif wf.all_pairs_confirmed() and not wf.frames_ready():
+        return
+    if wf.all_pairs_confirmed() and not wf.frames_ready():
         with st.spinner("Reading the selected frames at full quality…"):
             _try(wf.extract_confirmed)
         st.rerun()
-    elif wf.frames_ready():
-        auto = all(wf.pairs[(vp, i)].get("auto") for vp in RF.VIEWPOINTS for i in range(wf.n_sets))
-        st.markdown(UT.line("ok", f"**{wf.n_sets} frame sets** were selected " + ("automatically" if auto else "(some of them by you)") + ": each of the four videos contributed its own sharp frames, "
-                            "chosen independently, as in the original experiment."))
-        for m in wf.duplicate_frames():
-            st.markdown(UT.line("warn", m))
-    if wf.pairs and st.toggle("View Selected Frames", key="f8i_fs_view"):
-        _view_frames(wf)
-    if wf.pairs and st.toggle("Change Frames", key="f8i_fs_manual", help="Choose different frames yourself. Changing a frame discards the boundary results that depended on it."):
-        _manual(wf)
+    if not wf.frames_ready():
+        return
+    auto = all(wf.pairs[(vp, i)].get("auto") for vp in RF.VIEWPOINTS for i in range(wf.n_sets))
+    st.markdown(UT.line("ok", f"{wf.n_sets} frame sets have been selected " + ("automatically based on image sharpness." if auto else "for this measurement.")))
+    frame_metrics(wf.n_sets, len(RF.VIEWPOINTS) * len(RF.SIDES), sum(1 for i in range(wf.n_sets) for vk in RF.VIEW_KEYS if (i, vk) in wf.full))
+    for m in wf.duplicate_frames():
+        st.markdown(UT.line("warn", m))
+    if st.toggle("View Selected Frames", key="f8i_fs_view"):
+        frame_set_previews("f8i_fs_pvset", wf.n_sets, len(RF.VIEWPOINTS),
+                           lambda i: {(vp, side): (wf.preview(f"p{vp}_{side}", wf.pairs[(vp, i)][side]), wf.pairs[(vp, i)][side]) for vp in RF.VIEWPOINTS for side in RF.SIDES})
 
 
-def _view_frames(wf):
-    for vp in RF.VIEWPOINTS:
-        st.markdown(f"#### {RV.VIEWPOINT_TITLES[vp]}")
-        for i in range(wf.n_sets):
-            p = wf.pairs.get((vp, i))
-            if p is None:
-                continue
-            try:
-                imgs = {side: wf.preview(f"p{vp}_{side}", p[side]) for side in RF.SIDES}
-            except RF.WorkflowError as e:
-                st.error(str(e)); return
-            cols = st.columns(2, gap="small")
-            for col, side in zip(cols, RF.SIDES):
-                with col:
-                    st.image(imgs[side]["path"], caption=f"Viewpoint {vp} · {side.title()} camera · frame set {i + 1} · video frame {p[side]}", width="stretch")
-
-
-def _manual(wf):
-    """The earlier technical controls: frame numbers, offsets, the frame-set table.  Hidden unless the visitor switches on Change Frames."""
-    ss = st.session_state
-    st.caption("Frame numbers start at 0 and count frames exactly as decoded. Each camera's frame is chosen on its own; the offset only shows how far apart the two frame numbers are.")
-    vp = st.radio("Viewpoint", RF.VIEWPOINTS, format_func=lambda v: RV.VIEWPOINT_TITLES[v], key="f8i_fs_vp", horizontal=True)
-    rows = []
-    for i in range(wf.n_sets):
-        info = wf.pair_info(vp, i)
-        rows.append({"Set": i + 1, "Left frame": "—" if info is None else info["left"], "Right frame": "—" if info is None else info["right"],
-                     "Offset (frames)": "—" if info is None else f"{info['offset_frames']:+d}", "≈ seconds": "—" if info is None else f"{info['offset_seconds']:+.2f}",
-                     "Status": "not chosen" if info is None else "accepted" if info["confirmed"] else "to confirm" if info["previews_viewed"] else "preview it"})
-    st.table(rows)
-    i = int(st.select_slider("Edit frame set", options=list(range(1, wf.n_sets + 1)), key=f"f8i_fs_set{vp}")) - 1
-    _pair_editor(wf, vp, i)
-
-
-def _pair_editor(wf, vp, i):
-    L_, R_ = wf.source(f"p{vp}_left"), wf.source(f"p{vp}_right"); cur = wf.pairs.get((vp, i)); k = f"f8i_fs_{vp}_{i}_{cur['left'] if cur else 'n'}_{cur['right'] if cur else 'n'}"
-    with st.container(border=True):
-        st.markdown(f"**Viewpoint {vp} · frame set {i + 1}**")
-        c = st.columns(2)
-        left = c[0].number_input(f"Left camera frame (0–{L_.frame_count - 1})", 0, L_.frame_count - 1, cur["left"] if cur else L_.frame_count // 2, 1, key=k + "_l")
-        right = c[1].number_input(f"Right camera frame (0–{R_.frame_count - 1})", 0, R_.frame_count - 1, cur["right"] if cur else R_.frame_count // 2, 1, key=k + "_r")
-        st.caption(f"Offset right − left: {int(right) - int(left):+d} frames (≈ {RF.offset_seconds(int(left), int(right), L_.fps, R_.fps):+.2f} s at {L_.fps:g} / {R_.fps:g} fps).")
-        b = st.columns(4)
-        if b[0].button("Use these frames", key=k + "_set", help="Create or replace this pair. A replaced pair must be confirmed again."):
-            _try(wf.set_pair, vp, i, int(left), int(right)); st.rerun()
-        if b[1].button("◀ −1 left", key=k + "_m1"):
-            _try(wf.set_pair, vp, i, int(left) - 1, int(right)); st.rerun()
-        if b[2].button("+1 left ▶", key=k + "_p1"):
-            _try(wf.set_pair, vp, i, int(left) + 1, int(right)); st.rerun()
-        off = b[3].number_input("Keep offset", -R_.frame_count, R_.frame_count, int(right) - int(left), 1, key=k + "_off", help="Move the left frame and pick the right frame at this offset.")
-        e = st.columns(3)
-        if e[0].button("Apply offset to the left frame", key=k + "_applyoff"):
-            _try(wf.set_pair_by_offset, vp, i, int(left), int(off)); st.rerun()
-        cur = wf.pairs.get((vp, i))
-        if cur is not None:
-            if e[1].button("Preview both frames", key=k + "_prev"):
-                with st.spinner("Reading the two frames…"):
-                    _try(wf.preview, f"p{vp}_left", cur["left"]); _try(wf.preview, f"p{vp}_right", cur["right"])
-                st.rerun()
-            if wf.previews_viewed(vp, i):
-                pv = st.columns(2)
-                for col, side in zip(pv, RF.SIDES):
-                    p = wf.preview(f"p{vp}_{side}", cur[side])
-                    with col:
-                        st.image(p["path"], caption=f"{side.title()} camera · frame {cur[side]} · original {p['full_wh'][0]}×{p['full_wh'][1]} px (shown reduced)", width="stretch")
-                st.caption("Do the two images show the same scene from the two cameras, with nothing moved? Look at the wall edge, the floor and any objects.")
-            if cur["confirmed"]:
-                if e[2].button("Un-confirm", key=k + "_unc"):
-                    wf.unconfirm_pair(vp, i); st.rerun()
-            elif e[2].button("Confirm this pair", key=k + "_conf", type="primary", disabled=not wf.previews_viewed(vp, i), help="Available after both previews are shown."):
-                _try(wf.confirm_pair, vp, i); st.rerun()
-
-
-
-
-# ------------------------------------------------------------------ 2 · six boundaries, one screen each (F8.31F)
+# ------------------------------------------------------------------ 2 · six boundaries, one screen each (compact precision layout)
 BOUNDARY_ORDER = tuple(RF.REQUIRED_LINES)          # viewpoint 1: left corner, right corner, ceiling edge; then viewpoint 2
-INSTRUCTION = {"corner": "Click two points on the tall vertical line where the two walls meet.", "ceilF": "Click two points on the line where the front wall meets the ceiling."}
-LEGEND_TEXT = "Amber dashed line: automatic suggestion, not yet confirmed. Red line: your boundary. Green line: refined result (shown only after refinement)."
-SUGGEST_TEXT = "The amber dashed line is a suggestion. Check that it follows the edge. It is used only if you press Looks Correct."
+SUGGEST_TITLE = "Review the Suggested Boundary"
+SUGGEST_TEXT = "Check that the amber dashed line follows this boundary. Accept it, or select the boundary manually."
+ACCEPT = "Accept Points"
+ACCEPT_SUGGESTION = "Accept Suggested Boundary"
+SELECT_MANUALLY = "Manually Select Boundary"
+RESET = "Reset Points"
+PREVIOUS = "Previous Boundary"
+SCROLL_KEY = "f8i_scroll_to"                       # a one-shot request: the key of the section card to bring into view
 
 
-def _guide(line):
-    """F8.31H: heading, instruction and a small red-edge example for the ACTIVE boundary, directly above the image.  Explains the direction; nothing snaps or constrains the clicks."""
-    g = UT.boundary_guide(line); kind = line.split("_")[1]
-    c = st.columns([3, 1], vertical_alignment="center")
+def boundary_head(number, total, where, kind, extra=None):
+    """Shared by both viewpoint counts: which boundary (frame set, viewpoint, camera, type), what to select, the four steps and a small diagram of the edge."""
+    c = st.columns([5, 1], vertical_alignment="center")
     with c[0]:
-        st.markdown(f"**{g['heading']}**")
-        st.markdown(g["body"])
-        if g["note"]:
-            st.caption(g["note"])
+        st.markdown(f"**Boundary {number} of {total}** · {where}")
+        st.markdown(f"#### {PA.HEADING[kind]}")
+        st.markdown("\n".join(f"{k}. {t}" for k, t in enumerate(PA.STEPS[kind], 1)))
+        st.markdown(f"**{PA.OBSTRUCTED[kind]}**")
+        if extra:
+            st.caption(extra)
     with c[1]:
-        st.markdown(boundary_svg(kind, ""), unsafe_allow_html=True)
+        st.markdown(boundary_svg(kind, "", width=110), unsafe_allow_html=True)
+
+
+KIND_NAME = {"corner": "Vertical Wall Corner", "ceilF": "Ceiling–Wall Boundary"}
+
+
+def request_scroll(section):
+    st.session_state[SCROLL_KEY] = section
+
+
+def scroll_if_requested(section):
+    """Bring a section card into view once, after the visitor's action moved the work there.  ``section`` is the card's container key."""
+    ss = st.session_state
+    if ss.get(SCROLL_KEY) != section:
+        return
+    ss.pop(SCROLL_KEY)
+    n = ss["f8i_scroll_n"] = ss.get("f8i_scroll_n", 0) + 1
+    with st.container(key="f8i_scroll_section"):
+        st.html(f"<script>/* {n} */ setTimeout(function () {{ var e = document.querySelector('.st-key-{section}'); if (e) e.scrollIntoView({{block: 'start'}}); }}, 150);</script>",
+                unsafe_allow_javascript=True)
+
+
+def _apply(wf, line, action):
+    """Apply a precision-panel action to the ONE stored seed (original full-resolution, distorted pixels), with the workflow's own validation."""
+    if action[0] == "add":
+        return wf.seed_click(line, action[1], action[2])
+    wf.seed_begin_edit(line, action[1])
+    return wf.seed_click(line, action[2], action[3])
 
 
 def _suggestions(wf):
-    """The optional F2 suggestions for this workflow's set-0 frames, computed once and re-computed if a set-0 frame changed.  Never raises (F2 failure = no suggestions)."""
+    """The optional boundary detector suggestions for this workflow's set-0 frames, computed once and re-computed if a set-0 frame changed.  Never raises (boundary detector failure = no suggestions)."""
     import boundary_suggestions as BS
     ss = st.session_state; store = ss.setdefault("f8i_bd_sugg", {}); key = BS.fingerprints(wf); cur = store.get(id(wf))
     if cur is None or cur["key"] != key:
@@ -296,9 +300,22 @@ def _suggestions(wf):
 
 
 def completion_text(srcs) -> str:
-    """Step 2 reports ONLY what happened: the boundaries were marked or confirmed.  Whether refinement worked is reported by step 3, from the backend result."""
-    manual = all((srcs or {}).get(n) == "visitor" for n in BOUNDARY_ORDER)
-    return f"All six wall boundaries have been {'marked' if manual else 'confirmed'}. Review the refinement results below."
+    """Step 2 reports ONLY what happened: the boundaries were accepted.  Whether refinement worked is reported by step 3, from the backend result."""
+    return "All six wall boundaries have been accepted. Review them in Section 3.3."
+
+
+def _accepted_boundary(wf, idx):
+    """After a boundary was accepted: the next one; after the last one (or a single correction from 3.3) refine all of them and move to Section 3.3."""
+    ss = st.session_state; n = len(BOUNDARY_ORDER)
+    single = ss.pop("f8i_bd_return", None) == BOUNDARY_ORDER[idx]
+    if wf.seeds_confirmed() and (single or idx == n - 1):
+        with st.spinner(f"Refining the {n} boundaries in all {wf.n_sets} frame sets…"):
+            _try(wf.apply_seeds)
+        request_scroll("f8i_stepbox_f3")
+    elif idx < n - 1:
+        ss["f8i_bd_idx"] = idx + 1
+    else:
+        ss["f8i_bd_idx"] = next(k for k, name in enumerate(BOUNDARY_ORDER) if not wf.seed_confirmed(name))
 
 
 def _correct_boundary(wf, line):
@@ -309,6 +326,8 @@ def _correct_boundary(wf, line):
     except RF.WorkflowError as e:
         _flash(str(e)); return
     ss["f8i_bd_idx"] = BOUNDARY_ORDER.index(line)
+    ss["f8i_bd_return"] = line                         # accepting it again returns to Section 3.3
+    request_scroll("f8i_stepbox_f2")
 
 
 def _toolbar(views, vkey, full_wh, vs):
@@ -330,94 +349,89 @@ def _toolbar(views, vkey, full_wh, vs):
 
 def _step2(svc, sess, wf):
     ss = st.session_state
+    n = len(BOUNDARY_ORDER)
     if wf.seeds_applied():
         st.markdown(UT.line("ok", completion_text(ss.get("f8i_bd_src"))))
-        if st.button("Change a boundary", key="f8i_bd_reopen"):
-            bad = [k for k, n in enumerate(BOUNDARY_ORDER) if any(wf.line_report(i, n)["status"] == "failed" for i in range(wf.n_sets))]
+        if st.button("Change a Boundary", key="f8i_bd_reopen"):
+            bad = [k for k, name in enumerate(BOUNDARY_ORDER) if any(wf.line_report(i, name)["status"] == "failed" for i in range(wf.n_sets))]
             for k in bad:                                       # a boundary that could not be refined is marked again by hand (the same suggestion would fail the same way)
                 wf.seed_clear(BOUNDARY_ORDER[k]); ss.setdefault("f8i_bd_mode", {})[BOUNDARY_ORDER[k]] = "marking"; ss.setdefault("f8i_bd_src", {}).pop(BOUNDARY_ORDER[k], None)
-            wf.seeds_reopen(); ss["f8i_bd_idx"] = bad[0] if bad else 0; st.rerun()
+            wf.seeds_reopen(); ss["f8i_bd_idx"] = bad[0] if bad else 0; ss.pop("f8i_bd_return", None); st.rerun()
         return
     sugg = _suggestions(wf)
-    n = len(BOUNDARY_ORDER); idx = min(max(int(ss.get("f8i_bd_idx", 0)), 0), n - 1); ss["f8i_bd_idx"] = idx
+    idx = min(max(int(ss.get("f8i_bd_idx", 0)), 0), n - 1); ss["f8i_bd_idx"] = idx
     line = BOUNDARY_ORDER[idx]; vk = line[:2]; placement, camera = V.VIEW_PLACEMENT[vk]; kind = line.split("_")[1]
     modes = ss.setdefault("f8i_bd_mode", {}); srcs = ss.setdefault("f8i_bd_src", {}); sg = sugg[line]
-    pts = wf.seed_points(line); confirmed = len(pts) == 2
-    if confirmed and srcs.get(line) is None:
+    pts = wf.seed_points(line); complete = len(pts) == 2
+    if complete and srcs.get(line) is None:
         srcs[line] = "visitor"
     if not pts:
         srcs.pop(line, None)
-    st.markdown(f"**{idx + 1} of {n}** · {UT.boundary_label(line)}")
-    if idx == 0:
-        st.caption(STILL_RIG_TEXT)
-    _guide(line)
+    done = sum(wf.seed_confirmed(b) for b in BOUNDARY_ORDER)
+    st.progress(done / n, text=f"{done} of {n} boundaries accepted")
+    vp, _cam, _k = UT.boundary_parts(line)
+    boundary_head(idx + 1, n, f"Viewpoint {vp} · {camera.title()} Camera · {KIND_NAME[kind]}", kind,
+                  extra=" ".join(x for x in (f"Each boundary is marked once and refined automatically in all {wf.n_sets} frame sets." if idx == 0 else None,
+                                             UT.boundary_guide(line)["note"]) if x) or None)
     i = RF.SEED_SET; state = wf.state(i, line)
     views = ss.setdefault("f8i_an_view", {}); W, H = (int(v) for v in wf.cal.image_size)
     vkey = (i, line, wf.full[(i, vk)]["fingerprint"] if (i, vk) in wf.full else None)           # a different camera frame starts at Fit
     vs = views.get(vkey, f1.ViewState())
-    view = f1.make_view((W, H), vs, max_wh=(836, 900))
     try:
         gray = wf.frame_gray(i, vk)
     except RF.WorkflowError as e:
         st.error(str(e)); return
     K, D = ((wf.cal.K_left, wf.cal.D_left) if camera == "left" else (wf.cal.K_right, wf.cal.D_right))
-    show_sug = sg["available"] and not confirmed and modes.get(line) != "marking"                  # amber dashed: an unconfirmed suggestion only
+    marking = modes.get(line) == "marking"
+    show_sug = sg["available"] and not complete and not marking                                   # amber dashed: an unaccepted suggestion only
     sug_poly = f1.line_polyline(sg["line_undistorted"], K, D) if show_sug else None
     res = state.result
     ref_poly = f1.line_polyline(res.refined_line, K, D) if (state.accepted and res is not None and getattr(res, "refined_line", None)) else None      # green: ONLY a real accepted refinement
-    _toolbar(views, vkey, (W, H), vs)
-    img = f1.render_view(gray, view, state.points, sug_poly, ref_poly, state.edit_index, manual_pts=state.points if confirmed else None)    # red: the two SAVED points joined
-    click = None
-    if confirmed or modes.get(line) == "marking" or not sg["available"]:
-        click = streamlit_image_coordinates(Image.fromarray(img), key=f"f8i_bd_img_{line}_{state.revision}_{vs.zoom}_{vs.cx}_{vs.cy}{WL.suffix(sess)}", width="stretch", cursor="crosshair", png_compression_level=1)         # "stretch": the image always fits its column (a fixed 720 px image was clipped at 390 px); clicks are rescaled by click_to_full from the width the browser reports
+    editable = complete or marking or not sg["available"]                                         # a suggestion is only looked at: clicks start after Manually Select Boundary
+    if show_sug:
+        PA.message(SUGGEST_TITLE, SUGGEST_TEXT)
     else:
-        st.image(img, width="stretch")                 # a suggestion is only looked at here: clicks start only after Correct Line
-    st.caption(LEGEND_TEXT)
-    lc = ss.setdefault("f8i_an_last", {}); ck = (i, line)
-    if click and lc.get(ck) != (click.get("unix_time"), state.revision):
-        lc[ck] = (click.get("unix_time"), state.revision + 1); srcs.pop(line, None); _try(wf.seed_click, line, *view.click_to_full(click)); st.rerun()          # no banner: a message above the picture would shift it between the two clicks
-    if confirmed:
-        st.markdown(UT.line("ok", "You confirmed the suggested line." if srcs.get(line) == "suggestion" else "Line marked."))
-        if st.button("Correct Line", key=f"f8i_bd_redo_{idx}", help="Remove these two points and mark the line again."):
-            wf.seed_clear(line); srcs.pop(line, None); modes[line] = "marking"; st.rerun()
-    elif sg["available"] and modes.get(line) != "marking":
-        st.caption(SUGGEST_TEXT)
-        a = st.columns(2)
-        if a[0].button("Looks Correct", key=f"f8i_bd_ok_{idx}", type="primary", width="stretch"):
-            _try(wf.seed_set, line, sg["points_distorted_full"]); srcs[line] = "suggestion"; st.rerun()
-        if a[1].button("Correct Line", key=f"f8i_bd_fix_{idx}", width="stretch"):
-            modes[line] = "marking"; st.rerun()
-    else:
-        st.caption("No suggestion was found for this line. Mark it yourself." if not sg["available"] else "Click the first point, then the second point.")
-        if len(pts) == 1:
-            st.caption("Now click the second point.")
-        if pts and st.button("Clear points", key=f"f8i_bd_clr_{idx}"):
-            wf.seed_clear(line); st.rerun()
+        PA.message(*PA.MESSAGES[len(pts)])
+        if not sg["available"] and not pts:
+            st.caption("No suggestion was found for this boundary. Select it manually.")
+    action = PA.panel((WL.suffix(sess), i, line), f"{line}{WL.suffix(sess)}", gray, (W, H), vs, state.points, state.revision, editable=editable,
+                      sug_poly=sug_poly, ref_poly=ref_poly, manual=complete, toolbar=lambda: _toolbar(views, vkey, (W, H), vs))
+    if action is not None:
+        srcs.pop(line, None)
+        _try(_apply, wf, line, action); st.rerun()
+    PA.legend(amber=show_sug, red=complete, green=ref_poly is not None)
     if ss.get("f8i_fs_msg"):
-        ss.pop("f8i_fs_msg", None)
-    nav = st.columns(2)
-    if nav[0].button("Back", key="f8i_bd_back", disabled=idx == 0, width="stretch"):
-        ss["f8i_bd_idx"] = idx - 1; st.rerun()
-    last = idx == n - 1
-    if nav[1].button("Finish" if last else "Next", key="f8i_bd_next", type="primary", disabled=not confirmed, width="stretch"):
-        if last:
-            with st.spinner("Refining the six boundaries in all five frame sets…"):
-                _try(wf.apply_seeds)
-        else:
-            ss["f8i_bd_idx"] = idx + 1
-        st.rerun()
-    if wf.seeds_complete() and not last:
-        if st.button("Refine All Boundaries Now", key="f8i_bd_now", width="stretch", help="All six boundaries are marked. You can refine them now without going through the others again."):
-            with st.spinner("Refining the six boundaries in all five frame sets…"):
-                _try(wf.apply_seeds)
+        st.warning(ss.pop("f8i_fs_msg"))
+    problem = wf.seed_problem(line) if complete else None
+    if problem:
+        st.error(problem)
+    elif wf.seed_confirmed(line):
+        st.markdown(UT.line("ok", "This boundary is accepted." if srcs.get(line) != "suggestion" else "You accepted the suggested boundary."))
+    nav = st.columns(3)                                # one row, in the same place for every boundary
+    if nav[0].button(PREVIOUS, key="f8i_bd_back", disabled=idx == 0, width="stretch"):
+        ss["f8i_bd_idx"] = idx - 1; ss.pop("f8i_bd_return", None); st.rerun()
+    if show_sug:
+        if nav[1].button(SELECT_MANUALLY, key=f"f8i_bd_fix_{idx}", width="stretch"):
+            modes[line] = "marking"; st.rerun()
+        if nav[2].button(ACCEPT_SUGGESTION, key=f"f8i_bd_ok_{idx}", type="primary", width="stretch"):
+            try:
+                wf.seed_set(line, sg["points_distorted_full"]); srcs[line] = "suggestion"; wf.seed_confirm(line)
+            except RF.WorkflowError as e:
+                _flash(str(e))
+            else:
+                _accepted_boundary(wf, idx)
             st.rerun()
-    with st.expander("Technical Details"):
-        st.markdown(f"Boundary `{line}` · frame set 1 · video frame {wf.full[(i, vk)]['index']} · points: " + (", ".join(f"({p[0]:.0f}, {p[1]:.0f})" for p in pts) or "none"))
-        if sg["available"] or sg["reasons"]:
-            st.markdown(f"Automatic suggestion (Stage F2, classical): **{sg['status']}**" + ("" if not sg["available"] else f" · visible length {sg['f2']['visible_length_px']:.0f} px · edge type {sg['f2']['confuser_class']} · support {sg['f2']['support_fraction']:.2f}"))
-            for m in sg["reasons"][:6]:
-                st.markdown(f"- {m}")
-        st.caption("A top-ranked suggestion is not verified. The line you confirm is refined by the original edge search; a good fit does not prove it is the intended edge.")
+    else:
+        if nav[1].button(RESET, key=f"f8i_bd_clr_{idx}", disabled=not pts, width="stretch", help="Discards the two points of this boundary only."):
+            wf.seed_clear(line); srcs.pop(line, None); modes[line] = "marking"; st.rerun()
+        if nav[2].button(ACCEPT, key="f8i_bd_accept", type="primary", disabled=not complete or problem is not None, width="stretch"):
+            try:
+                wf.seed_confirm(line)
+            except RF.WorkflowError as e:
+                _flash(str(e))
+            else:
+                _accepted_boundary(wf, idx)
+            st.rerun()
 
 
 # ------------------------------------------------------------------ 3 · review (STRICT, like the original experiment)
@@ -427,12 +441,10 @@ def _fix_row(wf, f, warn=False):
         st.button("Correct Boundary" if not warn else "Review Boundary", key=f"f8i_fix_{f['line']}", on_click=_correct_boundary, args=(wf, f["line"]), help="Go straight to this boundary. The other boundaries are kept.")
 
 
-def _group_lines(msgs):
-    """Raw diagnostics grouped for the Technical Details section: identical (code, message) pairs are listed once with the frame sets they occurred in."""
-    return [f"[{c}] {m} (frame sets {', '.join(map(str, sets))})" for (c, m), sets in msgs.items()]
-
-
-_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+def review_metrics(done, required, ready_sets, n_sets):
+    c = st.columns(2)
+    c[0].metric("Required Boundaries Completed", f"{done} of {required}", border=True)
+    c[1].metric("Frame Sets Ready for Measurement", f"{ready_sets} of {n_sets}", border=True)
 
 
 def _step3(svc, sess, wf):
@@ -443,9 +455,8 @@ def _step3(svc, sess, wf):
     manual = FB.fallback_report(wf) if sess.active_wall == "B" else []
     rd = wf.readiness()
     usable = wf.usable_sets()
-    items = QF.boundary_feedback(wf)
-    state = QF.overall(items)
     fails = QF.boundary_failures(wf); warns = QF.boundary_warnings(wf)
+    review_metrics(sum(wf.seed_confirmed(n) for n in BOUNDARY_ORDER), len(BOUNDARY_ORDER), len(usable), wf.n_sets)
     if fails:
         st.error("**Boundary refinement failed**\n\n" + QF.failure_headline(fails))
         for text in QF.failure_guidance(fails):
@@ -455,47 +466,19 @@ def _step3(svc, sess, wf):
         st.caption(QF.RIG_HINT)
         for f in fails:
             _fix_row(wf, f)
-    elif len(usable) == wf.n_sets:
-        st.success(f"Boundary refinement completed. All {_WORDS.get(wf.n_sets, wf.n_sets)} frame sets were processed.")
-    else:
+    elif len(usable) != wf.n_sets:
         st.error(f"**Boundary refinement failed**\n\n{QF.FRAME_SET_GUIDANCE}")
     if manual:
-        st.info("The automatic edge search could not fit " + ", ".join(QF.boundary_place(m["line"]) for m in manual) + " (for example because the edge is partly hidden), so the line you marked is used there. "
-                "This is less precise, but it still gives an approximate estimate.")
+        st.info("The automatic edge search could not fit " + ", ".join(QF.boundary_place(m["line"]) for m in manual) + " (for example because the edge is partly hidden), so the line you marked is used there.")
     if warns:
         st.info("Some boundaries may benefit from visual review.")
-        for f in warns:                                     # each affected boundary once (the frame sets and codes are in Technical Details)
+        for f in warns:                                     # each affected boundary once
             _fix_row(wf, f, warn=True)
-    with st.expander("Technical Details"):
-        grid = [dict({"Boundary": UT.boundary_row_label(n)}, **{f"Set {i + 1}": LINE_STATUS_TEXT[wf.line_report(i, n)["status"]] for i in range(wf.n_sets)}) for n in RF.REQUIRED_LINES]
-        st.table(grid)
-        for f in fails:
-            st.markdown(f"**{f['place']}** · `{f['line']}` · failed in frame sets {', '.join(map(str, f['failed_sets']))} · codes: {', '.join(f'`{c}`' for c in f['codes'])}")
-            for t in _group_lines(f["messages"]):
-                st.caption(t)
-        for f in warns:
-            st.markdown(f"**{f['place']}** · `{f['line']}` · warnings in frame sets {', '.join(map(str, f['warned_sets']))} · codes: {', '.join(f'`{c}`' for c in f['codes'])}")
-            for t in _group_lines(f["messages"]):
-                st.caption(t)
-        for m in manual:
-            st.markdown(f"**Manual boundary used** · `{m['line']}` · frame sets {', '.join(map(str, m['sets']))} · code `{FB.FALLBACK_CODE}` (automatic refinement failed; the unrefined two-point line was used)")
-        for m in rd.notes:
-            st.caption(m)
-        st.caption(QF.NO_ACCURACY_CLAIM)
-    if rd.problems:
-        for m in rd.problems:
-            st.markdown(UT.line("bad", m))
-    st.button("Continue", type="primary", key="f8i_to_measure", disabled=not rd.ready, on_click=_continue, args=(svc, sess))
-
-
-def _continue(svc, sess):
-    try:
-        svc.go_measure(sess)
-    except S.ServiceError as e:
-        st.session_state["f8i_msg"] = str(e)
-
-
-def _need_extracted(wf):
-    return wf.frames_ready()
+    for m in rd.problems:
+        st.markdown(UT.line("bad", m))
+    if rd.ready:
+        st.markdown(UT.line("ok", "All required wall boundaries are annotated and ready for measurement."))          # only when the existing readiness rules are met
+    MP.calculate_button(svc, sess, rd.ready, "f8i_to_measure")
+    scroll_if_requested("f8i_stepbox_f3")
 
 

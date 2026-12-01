@@ -1,4 +1,4 @@
-"""Visitor four-video inspection and validation (Phase 2B, Stage B).
+"""Visitor four-video inspection and validation.
 
 Accepts four local video paths (left/right for each of two stereo placements), inspects each one and reports structured results.
 Read-only: source files are never written, moved or deleted.  No feature matching, pose estimation or measurement happens here.

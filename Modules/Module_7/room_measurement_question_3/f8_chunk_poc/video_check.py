@@ -1,4 +1,4 @@
-"""Stage F8.1: SAFE, read-only inspection of an uploaded video (classical OpenCV decode; no calibration; the file is never modified).
+"""SAFE, read-only inspection of an uploaded video (classical OpenCV decode; no calibration; the file is never modified).
 
 The upload is untrusted. Defence in depth, in this order:
   1. SIGNATURE   the first bytes must be a supported container (MP4/MOV/M4V, Matroska/WebM, AVI); the extension is never used.
@@ -28,7 +28,7 @@ MiB = 1024 * 1024
 @dataclass(frozen=True)
 class VideoSafetyLimits:
     max_side_px: int = 8192                  # 8K DCI is 8192 px wide; iPhone 4K is 3840
-    max_pixels: int = 40_000_000             # same per-frame cap as the main app's Stage B (max_frame_pixels)
+    max_pixels: int = 40_000_000             # same per-frame cap as the main app's video validation (max_frame_pixels)
     timeout_s: float = 20.0                  # wall clock for the whole worker
     worker_extra_memory_mb: int = 2048       # Linux: address space allowed on top of what the worker already uses after importing OpenCV
     max_moov_bytes: int = 64 * MiB           # largest movie header that will be read into memory

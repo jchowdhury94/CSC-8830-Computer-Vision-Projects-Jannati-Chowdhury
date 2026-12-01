@@ -1,6 +1,6 @@
 {
  "schema": "csc8830.module7.method_j_experiment_reference.v1",
- "provenance": "Regression reference ONLY: values produced by the validated exploratory scratch analysis of Method J (same frames, Recipe A, 225 mm baseline). The implementation is NOT tuned to them; tests assert agreement within the stated tolerance so that an unintended algorithm change is noticed.",
+ "provenance": "Regression reference ONLY: values produced by the validated exploratory analysis of Method J (same frames, Recipe A, 225 mm baseline). The implementation is NOT tuned to them; tests assert agreement within the stated tolerance so that an unintended algorithm change is noticed.",
  "per_set_width_mm": [
   2875.922156338371,
   2879.578148787187,

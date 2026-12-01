@@ -1,9 +1,9 @@
-"""Stage F8.5: supervisor for a dual-video calibration job (NO Streamlit import; runs in the app process, does the heavy work in a WORKER process).
+"""Supervisor for a dual-video calibration job (NO Streamlit import; runs in the app process, does the heavy work in a WORKER process).
 
     acquire lease (both videos protected)  ->  explicit safety validation of the two videos  ->  worker process (sequential LEFT, RIGHT detection, solve,
     assess)  ->  heartbeat / progress / resource sampling / timeout / cancel / memory guard  ->  result  ->  release lease and delete both videos.
 
-Nothing from F7 is re-implemented or changed: the worker imports the existing module and calls its functions. The F7 *visitor-upload* limits
+Nothing from calibration solver is re-implemented or changed: the worker imports the existing module and calls its functions. The calibration solver *visitor-upload* limits
 (200 MB, 120 s) are not applied because they are about browser uploads; instead ``RunnerLimits`` states explicit limits for full-length recordings, and
 every check is reported in the result (``validation``), never silently skipped.
 """
@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from chunk_store import ChunkStore, UploadError
-import resource_budget as RB                                         # F8.31C-1C: one memory budget / worker slot shared with the room-reconstruction backend
+import resource_budget as RB                                         # One memory budget / worker slot shared with the room-reconstruction backend
 from monitor import ResourceMonitor, probe_environment, read_cgroup
 from result_store import ResultStore, build_result_document, new_code
 from video_check import VideoSafetyLimits, inspect_video
@@ -36,9 +36,9 @@ _ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TMPDIR", "LD_LIBRARY_PATH")
 
 STAGE_ORDER = ("validate", "start", "import", "verify", "detect_left", "detect_right", "verify_after", "solve", "assess", "finish")
 MODES = ("calibrate", "benchmark")
-STALE_SAMPLE_S = 3.0                          # F8.20c: a memory sample older than this (monotonic clock) is "not measured" -- a frozen monitor can never keep satisfying the guard
-CALIBRATION_DESIRED_MB = 2048.0               # F8.31C-1C: ceiling a calibration worker asks the shared budget for when RunnerLimits.max_tree_rss_mb is not set (planning value; the benchmark worker measured about 770 MB locally; not a Cloud measurement)
-CALIBRATION_MIN_MB = 1024.0                   # F8.31C-1C: a calibration is not started with a smaller grant (resource-safety planning value)
+STALE_SAMPLE_S = 3.0                          # A memory sample older than this (monotonic clock) is "not measured" -- a frozen monitor can never keep satisfying the guard
+CALIBRATION_DESIRED_MB = 2048.0               # Ceiling a calibration worker asks the shared budget for when RunnerLimits.max_tree_rss_mb is not set (planning value; the benchmark worker measured about 770 MB locally; not a Cloud measurement)
+CALIBRATION_MIN_MB = 1024.0                   # A calibration is not started with a smaller grant (resource-safety planning value)
 BLIND_POLLS_MAX = 20                          # consecutive polls (poll_s each) without a usable RSS reading before a configured RSS limit is declared unenforceable
 
 
@@ -55,7 +55,7 @@ TREE_RSS_MB_RANGE = (256.0, 65536.0)
 
 
 def _env_limit_mb(env, name):
-    """F8.20a: optional process-tree memory limit in MB from the environment. Unset, invalid, not finite or outside TREE_RSS_MB_RANGE -> None (no limit; never a silent clamp)."""
+    """Optional process-tree memory limit in MB from the environment. Unset, invalid, not finite or outside TREE_RSS_MB_RANGE -> None (no limit; never a silent clamp)."""
     try:
         v = float(str(env[name]).strip())
     except (KeyError, ValueError):
@@ -65,15 +65,15 @@ def _env_limit_mb(env, name):
 
 @dataclass(frozen=True)
 class RunnerLimits:
-    """Explicit safety limits for FULL-LENGTH calibration recordings (not the F7 browser-upload limits)."""
+    """Explicit safety limits for FULL-LENGTH calibration recordings (not the calibration solver browser-upload limits)."""
     timeout_s: float = 3600.0                  # wall clock for the worker; killed beyond this
     heartbeat_s: float = 5.0                   # lease heartbeat period
     poll_s: float = 0.25
     kill_grace_s: float = 3.0                  # SIGTERM first, SIGKILL after this
-    min_duration_s: float = 10.0               # same minimum as F7: a pose sweep needs time
+    min_duration_s: float = 10.0               # same minimum as calibration solver: a pose sweep needs time
     max_duration_s: float = 900.0              # 15 min per video (the real recordings are about 3.6 min)
     max_frames: int = 40_000
-    max_fps_difference: float = 1.0            # across the two videos (same as F7's warning threshold)
+    max_fps_difference: float = 1.0            # across the two videos (same as calibration solver's warning threshold)
     max_tree_rss_mb: float | None = None       # kill if parent+worker(+children) RSS exceeds this; from_env: F8_MAX_TREE_RSS_MB (256-65536). The only guard on macOS (no cgroup)
     max_cgroup_fraction: float = 0.90          # kill if container ANONYMOUS memory (not page cache) exceeds this fraction of the cgroup limit
     result_max_bytes: int = 32 * MiB
@@ -82,8 +82,8 @@ class RunnerLimits:
     benchmark_timeout_s: float = 300.0         # wall clock for a benchmark worker
     benchmark_frames: int = 600                # frames per video the benchmark reads (every STRIDE-th gets a detection attempt)
     benchmark_frames_cap: int = 3000           # hard ceiling whatever is asked for
-    require_memory_guard: bool = False         # F8.10: refuse a FULL run when no container memory limit (or tree-RSS limit) is known, i.e. the guard could not act; from_env: F8_REQUIRE_MEMORY_GUARD=1
-    start_headroom_fraction: float = 0.60      # F8.10: a full run (or a retry after a memory stop) does not start while container anonymous memory is already above this fraction of the limit
+    require_memory_guard: bool = False         # Refuse a FULL run when no container memory limit (or tree-RSS limit) is known, i.e. the guard could not act; from_env: F8_REQUIRE_MEMORY_GUARD=1
+    start_headroom_fraction: float = 0.60      # A full run (or a retry after a memory stop) does not start while container anonymous memory is already above this fraction of the limit
 
     @classmethod
     def from_env(cls, env=None):
@@ -106,7 +106,7 @@ class RunnerError(Exception):
     pass
 
 
-# ---- F8.10: jobs that are still running can be found (status, cancel) by their recovery code from ANOTHER browser session; the supervisor thread itself never
+# ---- jobs that are still running can be found (status, cancel) by their recovery code from ANOTHER browser session; the supervisor thread itself never
 # depends on a session. The registry only holds live runners and forgets a job when it is done.
 _ACTIVE: dict = {}
 _ACTIVE_LOCK = threading.Lock()
@@ -131,7 +131,7 @@ def _sane(v):
 
 
 def _fresh_tree_rss(sample, now=None, max_age_s=None):
-    """F8.20c: combined parent+worker RSS from a monitor sample, or None if it is missing/invalid OR older than ``max_age_s`` (``mono_s`` is the monitor's monotonic stamp; no stamp = unusable)."""
+    """Combined parent+worker RSS from a monitor sample, or None if it is missing/invalid OR older than ``max_age_s`` (``mono_s`` is the monitor's monotonic stamp; no stamp = unusable)."""
     if not isinstance(sample, dict):
         return None
     max_age_s = STALE_SAMPLE_S if max_age_s is None else max_age_s
@@ -158,12 +158,26 @@ def guard_memory(cg) -> dict:
     return dict(used_mb=used, limit_mb=lim, basis=basis)
 
 
+def memory_guard_operative(limits) -> bool:
+    """Whether the memory guard could act for a full run started now (the same rule the supervisor applies at start-up), so a page can say so before any upload."""
+    try:
+        g = guard_memory(read_cgroup())
+        if limits.max_tree_rss_mb:
+            mon = ResourceMonitor()
+            mon._safe_sample()
+            if _fresh_tree_rss(mon.latest) is not None:
+                return True
+        return bool(g["limit_mb"] and g["used_mb"] is not None)
+    except Exception:
+        return False
+
+
 def _scrubbed_env():
     return {k: os.environ[k] for k in _ENV_KEEP if k in os.environ}
 
 
 def validate_videos(left_path, right_path, limits: RunnerLimits) -> dict:
-    """Explicit checks for the two recordings, via the F8.1 sandboxed inspection. Returns dict(ok, errors, warnings, videos, limits_applied)."""
+    """Explicit checks for the two recordings, via the sandboxed inspection. Returns dict(ok, errors, warnings, videos, limits_applied)."""
     vlim = VideoSafetyLimits(timeout_s=limits.inspect_timeout_s)
     rep = dict(ok=True, errors=[], warnings=[], videos={}, limits_applied=dict(asdict(limits), video_safety=asdict(vlim)))
     err = lambda code, msg: rep["errors"].append(dict(code=code, message=msg))
@@ -216,7 +230,7 @@ class CalibrationJobRunner:
         self._coord = coordinator                                       # None: the application-wide coordinator (resolved at start, so a test or operator may replace it)
         self._reservation = None; self._tree_limit_mb = None; self._budget_info = None
         self._guard_info = dict(active=None, basis=None, limit_mb=None, threshold_mb=None, peak_used_mb=None, checks=0)
-        self._tree_info = dict(active=False, limit_mb=None, peak_rss_mb=None, checks=0, fresh_checks=0)   # F8.25: process-tree RSS guard reporting
+        self._tree_info = dict(active=False, limit_mb=None, peak_rss_mb=None, checks=0, fresh_checks=0)   # process-tree RSS guard reporting
         self._pub_t = 0.0; self._persisted = None; self._delete_rejected = False
         self._last_prog = None; self._blind_polls = 0
         self.f7_dir = Path(f7_dir) if f7_dir else DEFAULT_F7_DIR
@@ -332,12 +346,12 @@ class CalibrationJobRunner:
         """Memory guard, evaluated every poll. Only sane measurements are used (see ``guard_memory``); a missing or invalid one means 'cannot judge', never a kill."""
         lim = self.limits
         tree = _fresh_tree_rss(sample)
-        tree_limit = self._tree_limit_mb if self._tree_limit_mb else lim.max_tree_rss_mb      # F8.31C-1C: the GRANT of the shared budget (never above max_tree_rss_mb when that is set)
+        tree_limit = self._tree_limit_mb if self._tree_limit_mb else lim.max_tree_rss_mb      # The GRANT of the shared budget (never above max_tree_rss_mb when that is set)
         if tree_limit and tree_limit > 0:
             ti = self._tree_info; ti["checks"] += 1; ti["limit_mb"] = tree_limit; ti["active"] = tree is not None   # active only while a fresh reading exists
             if tree is not None:
                 ti["fresh_checks"] += 1; ti["peak_rss_mb"] = max(ti["peak_rss_mb"] or 0.0, tree)
-            if tree is None:                                           # F8.20a: a configured RSS limit that cannot be measured is not a guard: stop after ~5 s of blindness
+            if tree is None:                                           # A configured RSS limit that cannot be measured is not a guard: stop after ~5 s of blindness
                 self._blind_polls += 1
                 if self._blind_polls >= BLIND_POLLS_MAX:
                     return "memory guard: the process memory could not be measured, so the configured limit cannot be enforced"
@@ -356,7 +370,7 @@ class CalibrationJobRunner:
         return None
 
     def _reserve(self) -> str | None:
-        """F8.31C-1C: ask the application-wide coordinator for this worker's memory.  Returns a visitor-readable refusal, or None when granted.  Never raises."""
+        """Ask the application-wide coordinator for this worker's memory.  Returns a visitor-readable refusal, or None when granted.  Never raises."""
         lim = self.limits
         desired = lim.max_tree_rss_mb if lim.max_tree_rss_mb else CALIBRATION_DESIRED_MB
         try:
@@ -373,7 +387,7 @@ class CalibrationJobRunner:
             self._reservation = adm.reservation; self._tree_limit_mb = float(adm.granted_mb)
             return None
         if adm.outcome == RB.BUSY:
-            if d.get("busy_with") in ("light", "light_limit"):                 # Phase D.3: a frame-extraction / video-check job holds the budget (short); say so, not "another calibration"
+            if d.get("busy_with") in ("light", "light_limit"):                 # A frame-extraction / video-check job holds the budget (short); say so, not "another calibration"
                 return "The server is busy checking another visitor's videos or frames. Nothing was started. Please try again in a minute."
             return "Another calibration is running on this server. Please try again when it has finished."
         return "This server does not have enough free memory to start the calibration right now. Nothing was started. Try again in a few minutes."
@@ -384,7 +398,7 @@ class CalibrationJobRunner:
             r.release()
 
     def _guard_report(self) -> dict:
-        """F8.25: the saved ``memory_guard`` block. Old keys keep their names; ``active`` is true when ANY guard operated, and ``basis`` / ``limit_mb`` describe
+        """The saved ``memory_guard`` block. Old keys keep their names; ``active`` is true when ANY guard operated, and ``basis`` / ``limit_mb`` describe
         the guard(s) that operated. ``process_tree`` and ``cgroup`` hold each guard's own detail; ``active_guards`` lists the operating ones."""
         cg = dict(self._guard_info); ti = dict(self._tree_info)
         cg_active = bool(cg.get("active")); tree_active = bool(ti.get("active"))
@@ -406,7 +420,7 @@ class CalibrationJobRunner:
         """Could the guard act at all? True with a MEASURABLE per-process RSS limit or a readable container limit plus a usable usage figure."""
         g = guard_memory(self._read_cg())
         tree_ok = False
-        if self.limits.max_tree_rss_mb and self._monitor is not None:           # F8.20a: an RSS limit counts only if a fresh reading of this process works (ps / proc)
+        if self.limits.max_tree_rss_mb and self._monitor is not None:           # An RSS limit counts only if a fresh reading of this process works (ps / proc)
             self._monitor._safe_sample()
             tree_ok = _fresh_tree_rss(self._monitor.latest) is not None
         return tree_ok or bool(g["limit_mb"] and g["used_mb"] is not None)
@@ -427,7 +441,7 @@ class CalibrationJobRunner:
             if self.mode == "calibrate" and not lim.allow_full:                  # explicit opt-in: a full run is never started by accident
                 outcome = "rejected"
                 return self._finish("rejected", error="A full calibration is disabled on this server (set F8_ENABLE_FULL_CALIBRATION=1 to allow it). Run the benchmark instead.")
-            if self.mode == "calibrate":                                          # F8.10 start-up safety checks (nothing is deleted when they refuse)
+            if self.mode == "calibrate":                                          # start-up safety checks (nothing is deleted when they refuse)
                 if lim.require_memory_guard and not self._guard_operative():
                     outcome = "rejected"
                     return self._finish("rejected", error="The memory guard cannot act on this server (no container memory limit could be read), and F8_REQUIRE_MEMORY_GUARD=1 is set, so a full run is refused.")
@@ -435,7 +449,7 @@ class CalibrationJobRunner:
                 if g["limit_mb"] and g["used_mb"] is not None and g["used_mb"] > lim.start_headroom_fraction * g["limit_mb"]:
                     outcome = "rejected"
                     return self._finish("rejected", error=f"Container memory is already {g['used_mb']:.0f} MB of {g['limit_mb']:.0f} MB; a full run is not started until it drops below {lim.start_headroom_fraction:.0%}. Try again shortly.")
-            denial = self._reserve()                                              # F8.31C-1C: shared memory budget and worker slot (BUSY and INSUFFICIENT_MEMORY are different outcomes)
+            denial = self._reserve()                                              # Shared memory budget and worker slot (BUSY and INSUFFICIENT_MEMORY are different outcomes)
             if denial:
                 outcome = "rejected"
                 return self._finish("rejected", result=dict(resource_budget=self._budget_info), error=denial)
@@ -446,7 +460,7 @@ class CalibrationJobRunner:
             lease_id = self._lease = lease["lease_id"]
             validation = validate_videos(lease["left"]["path"], lease["right"]["path"], lim)
             if not validation["ok"]:
-                outcome = "rejected"; self._delete_rejected = True        # the videos themselves are unusable: retrying the same files cannot succeed, so free the disk (as before F8.10)
+                outcome = "rejected"; self._delete_rejected = True        # the videos themselves are unusable: retrying the same files cannot succeed, so free the disk
                 return self._finish("rejected", validation=validation, error="; ".join(e["message"] for e in validation["errors"][:3]))
             if not (self.f7_dir / "f7_calibration.py").is_file():
                 outcome = "rejected"

@@ -1,4 +1,4 @@
-"""Build the small, deployment-safe images shown on the Room Measurement results page (Module 7 Part 3, Phase 2A).
+"""Build the small, deployment-safe images shown on the Room Measurement results page (Module 7, Question 3).
 
     python Modules/Module_7/room_measurement_question_3/room_measurement/tools/make_display_images.py [--frame-set 0] [--out DIR]
 
@@ -110,18 +110,13 @@ def main(argv=None):
 
     cams = {"AL": (cal.K_left, cal.D_left), "PL": (cal.K_right, cal.D_right), "AR": (cal.K_left, cal.D_left), "PR": (cal.K_right, cal.D_right)}
     bases = {key: panel(frames[key], *cams[key]) for key in cams}
-    names = {"AL": "Left camera (iPhone Air) - placement 1", "PL": "Right camera (iPhone Pro) - placement 1",
-             "AR": "Left camera (iPhone Air) - placement 2", "PR": "Right camera (iPhone Pro) - placement 2"}
+    names = {"AL": "Left camera (iPhone Air) - Viewpoint 1", "PL": "Right camera (iPhone 17 Pro Max) - Viewpoint 1",
+             "AR": "Left camera (iPhone Air) - Viewpoint 2", "PR": "Right camera (iPhone 17 Pro Max) - Viewpoint 2"}
     line_names = {"V1": ("AL_corner", "PL_corner", "PL_ceilF", "PL_ceilS"), "V2": ("AR_corner", "PR_corner", "PR_ceilF", "PR_ceilS")}
     sizes, drawn_corners = {}, {}
 
     for v, (left_key, right_key) in {"V1": ("AL", "PL"), "V2": ("AR", "PR")}.items():
         n = "1" if v == "V1" else "2"
-        plain = [bases[left_key][0].copy(), bases[right_key][0].copy()]
-        for im, key in zip(plain, (left_key, right_key)):
-            title_bar(im, names[key])
-        sizes[f"view{n}_stereo_pair.jpg"] = save(out / f"view{n}_stereo_pair.jpg", np.hstack(plain))
-
         ann = [bases[left_key][0].copy(), bases[right_key][0].copy()]
         for im, key in zip(ann, (left_key, right_key)):
             s = bases[key][1]
@@ -148,7 +143,7 @@ def main(argv=None):
             title_bar(im, names[key])
         sizes[f"view{n}_boundaries_corners.jpg"] = save(out / f"view{n}_boundaries_corners.jpg", np.hstack(ann))
 
-    # two overlapping wall views: the two left-camera frames with a sample of the cross-view SIFT matches (directly observed)
+    # two overlapping viewpoints: the two left-camera frames with a sample of the cross-view SIFT matches (directly observed)
     pa, pb = bases["AL"][0].copy(), bases["AR"][0].copy()
     sa, sb = bases["AL"][1], bases["AR"][1]
     MX = F["MX"]
@@ -167,8 +162,8 @@ def main(argv=None):
         cv2.line(canvas, p0, p1, GREEN, 1, cv2.LINE_AA)
         cv2.circle(canvas, p0, 3, GREEN, -1, cv2.LINE_AA)
         cv2.circle(canvas, p1, 3, GREEN, -1, cv2.LINE_AA)
-    title_bar(canvas[:, :PANEL_W], "Placement 1 (left camera)")
-    title_bar(canvas[:, PANEL_W:], "Placement 2 (left camera)")
+    title_bar(canvas[:, :PANEL_W], "Viewpoint 1 (left camera)")
+    title_bar(canvas[:, PANEL_W:], "Viewpoint 2 (left camera)")
     sizes["overlapping_views.jpg"] = save(out / "overlapping_views.jpg", canvas)
 
     manifest = dict(
@@ -180,7 +175,7 @@ def main(argv=None):
         layers=dict(observed="cyan dots: automatically located edge points near manually seeded boundaries",
                     fitted="yellow lines: robust line fits through the observed edge points",
                     inferred="red diamonds (labels end with *): corners computed geometrically (a corner outside a camera's frame is not drawn)",
-                    matches="green: sample of cross-view SIFT matches between the two left-camera placements"),
+                    matches="green: sample of cross-view SIFT matches between the two left-camera viewpoints"),
         note="Grayscale frames undistorted with the Recipe A intrinsics, downscaled to 480 px per panel; derived from the original videos, which are not modified.")
     (out / "display_manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     print(json.dumps({"bytes": sizes, "total": manifest["total_bytes"], "corners_drawn": drawn_corners}, indent=1))

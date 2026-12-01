@@ -1,4 +1,4 @@
-"""F8.31C-1: visitor Method J BACKEND (no Streamlit import, wired to nothing live, ``ROOM_PROCESSING_ENABLED`` is not consulted and not changed).
+"""Visitor Method J BACKEND (no Streamlit import, wired to nothing live, ``ROOM_PROCESSING_ENABLED`` is not consulted and not changed).
 
 Same calibration algorithm.  Same Method J reconstruction.  Different, visitor-provided data.
 
@@ -31,7 +31,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -47,8 +46,8 @@ for _p in (str(MODULE), str(MODULE.parent), str(HERE), str(MODULE / "f8_chunk_po
 
 import room_frames as RF                                                             # noqa: E402
 import room_videos as RV                                                             # noqa: E402
-import resource_budget as RB                                                          # noqa: E402  (F8.31C-1C: container-aware budget shared with the calibration runner)
-import visitor_messages as VM                                                        # noqa: E402  (F8.31C-1C: visitor wording, data only)
+import resource_budget as RB                                                          # noqa: E402  (container-aware budget shared with the calibration runner)
+import visitor_messages as VM                                                        # noqa: E402  (visitor wording, data only)
 from monitor import read_cgroup, snapshot_processes, tree_pids                       # noqa: E402  (the existing process-tree sampler)
 from room_measurement import visitor_method_j_adapter as A                            # noqa: E402
 from room_measurement.visitor_measurement import JobLimits                            # noqa: E402
@@ -101,7 +100,7 @@ class Code(str, Enum):
     WORKER_OUTPUT_INVALID = "WORKER_OUTPUT_INVALID"
     WORKER_CANCELLED = "WORKER_CANCELLED"
     WORKER_BUSY = "WORKER_BUSY"
-    INSUFFICIENT_MEMORY = "INSUFFICIENT_MEMORY"              # F8.31C-1C: the shared memory budget could not grant the minimum; nothing was started (distinct from BUSY)
+    INSUFFICIENT_MEMORY = "INSUFFICIENT_MEMORY"              # The shared memory budget could not grant the minimum; nothing was started (distinct from BUSY)
     JOB_TOO_LARGE = "JOB_TOO_LARGE"
     WORKSPACE_ERROR = "WORKSPACE_ERROR"
 
@@ -128,7 +127,7 @@ def failure_class_of(code: str) -> str:
     return FailureClass.METHOD_J.value                     # FEATURE_MATCHING_FAILED, DATASET_BUILD_FAILED, POSE_*, *_FAILED geometry codes, NO_USABLE_FRAME_SETS, ...
 
 
-# F8.31C-1C: the wording lives in ``visitor_messages`` (data only).  Every code of this layer and of the adapter has an entry; an unknown code gets the generic
+# The wording lives in ``visitor_messages`` (data only).  Every code of this layer and of the adapter has an entry; an unknown code gets the generic
 # wording, never the technical message.  The technical ``message`` is kept beside it on every record.
 VISITOR_MESSAGES = {code: VM.failure_text(code) for code in VM.FAILURE_TEXT}
 
@@ -140,7 +139,7 @@ def failure(code, message: str, *, stage: str, **extra) -> dict:
 
 
 # ------------------------------------------------------------------ limits
-DEFAULT_CPU_LIMIT_S = 1800.0                  # the long-standing worker CPU-time limit (all threads).  Unchanged by Phase D.3.
+DEFAULT_CPU_LIMIT_S = 1800.0                  # the long-standing worker CPU-time limit (all threads).  Unchanged by .
 CPU_LIMIT_ENV, CPU_LIMIT_RANGE_S = "F8_RECON_CPU_S", (60.0, 7200.0)
 
 
@@ -157,14 +156,14 @@ def default_cpu_limit_s(env=None) -> float:
 
 @dataclass(frozen=True)
 class ReconstructionLimits:
-    """Every bound of one reconstruction job.  ``job_limits`` is ``JobLimits(video=room_video_limits())`` (the room file-size ceiling, never F6's 200 MB)."""
+    """Every bound of one reconstruction job.  ``job_limits`` is ``JobLimits(video=room_video_limits())`` (the room file-size ceiling, never core workflow's 200 MB)."""
     timeout_s: float = 300.0                  # wall clock of the worker (a previous original-data reconstruction took about 27 s)
-    cpu_limit_s: float = field(default_factory=default_cpu_limit_s)   # Phase D.3: explicit CPU-time limit (all threads) written into the worker's request; 1800 s unless the server sets F8_RECON_CPU_S
-    max_tree_rss_mb: float = 3072.0           # the ceiling this job would LIKE for its worker tree (a previous original-data run peaked near 2.45 GB; this is that figure plus headroom, a PLANNING value, not a Cloud measurement).  F8.31C-1C: it is a REQUEST to the
+    cpu_limit_s: float = field(default_factory=default_cpu_limit_s)   # Explicit CPU-time limit (all threads) written into the worker's request; 1800 s unless the server sets F8_RECON_CPU_S
+    max_tree_rss_mb: float = 3072.0           # the ceiling this job would LIKE for its worker tree (a previous original-data run peaked near 2.45 GB; this is that figure plus headroom, a PLANNING value, not a Cloud measurement).  it is a REQUEST to the
                                               # shared memory budget, not an entitlement: the ceiling actually enforced is the grant (<= this, <= what the container budget has left)
-    min_tree_rss_mb: float = 1024.0           # F8.31C-1C: the job is not started with a smaller grant (a resource-safety planning value, not a threshold on any measurement;
+    min_tree_rss_mb: float = 1024.0           # The job is not started with a smaller grant (a resource-safety planning value, not a threshold on any measurement;
                                               # the synthetic 1080 x 1920 worker peaked near 844 MB, the original 2160 x 3840 run near 2.45 GB, neither measured on Cloud)
-    watchdog_s: float = 0.05                  # F8.31C-1C: the worker checks its OWN peak RSS this often (finer than the parent's poll); None-equivalent 0 disables
+    watchdog_s: float = 0.05                  # The worker checks its OWN peak RSS this often (finer than the parent's poll); None-equivalent 0 disables
     adaptive_poll_fraction: float = 0.60      # above this fraction of the ceiling the parent polls at ``fast_poll_s``
     fast_poll_s: float = 0.05
     container_fraction: float = 0.90          # stop when the container's own anonymous memory exceeds this fraction of the container limit (when it can be read)
@@ -174,8 +173,8 @@ class ReconstructionLimits:
     blind_polls_max: int = 20                 # consecutive polls without a usable RSS reading: the memory limit cannot be enforced, so stop (fail closed)
     max_job_bytes: int = 1024 * MiB           # staged frames + request on disk
     max_result_bytes: int = 8 * MiB
-    required_frame_sets: int | None = REQUIRED_FRAME_SETS      # None: any number the F8.31B workflow allows (2 to JobLimits.max_frame_sets)
-    min_usable_sets: int | None = None                         # F8.31D-6: None = STRICT (every selected set needs all six accepted lines, the earlier behaviour).  An integer = a set whose six
+    required_frame_sets: int | None = REQUIRED_FRAME_SETS      # None: any number the workflow allows (2 to JobLimits.max_frame_sets)
+    min_usable_sets: int | None = None                         # None = STRICT (every selected set needs all six accepted lines, the earlier behaviour).  An integer = a set whose six
                                                                # boundaries were not all refined is SKIPPED and reported (the original recorded failed sets and measured the rest); fewer than
                                                                # this many usable sets is a failure.  Selected frames are still checked for ALL sets.
     verify_video_hashes: bool = True          # stream-hash every stored video (bounded chunks) before processing
@@ -252,7 +251,7 @@ class ReconstructionRequest:
     videos: dict                    # slot -> dict(sha256, upload_id, size_bytes, frame_count, fps, wh)
     annotations: tuple              # provenance of every accepted boundary (no pixels)
     frame_table: tuple              # per set: {view key: original frame index}
-    source_sets: tuple = ()         # F8.31D-6: the visitor-side set number (0-based) of each included set; sets that were skipped are listed in ``skipped_sets``
+    source_sets: tuple = ()         # The visitor-side set number (0-based) of each included set; sets that were skipped are listed in ``skipped_sets``
     skipped_sets: tuple = ()
 
     @property
@@ -291,7 +290,7 @@ def _arr_eq(a, b) -> bool:
 def prepare(wf: RF.RoomFrameWorkflow, owner: str, contract, cal, sources: dict, limits: ReconstructionLimits | None = None) -> Prepared:
     """Verify EVERY input of one visitor and build the request.  Collects all typed problems instead of stopping at the first; corrects and substitutes nothing.
 
-    ``wf``: the visitor's F8.31B workflow; ``owner``: the session token; ``contract`` / ``cal``: the accepted calibration (the Stage A contract and the F6
+    ``wf``: the visitor's workflow; ``owner``: the session token; ``contract`` / ``cal``: the accepted calibration (the calibration adapter contract and the core workflow
     calibration object); ``sources``: slot -> ``RF.SourceVideo`` as the upload store reports them RIGHT NOW (None for an expired or missing upload).
     Nothing is mutated here (``wf.sync`` is the caller's job)."""
     limits = limits or ReconstructionLimits(); fails: list = []
@@ -381,7 +380,7 @@ def prepare(wf: RF.RoomFrameWorkflow, owner: str, contract, cal, sources: dict, 
     for i in range(n):
         ls = {}; pv = []
         if limits.min_usable_sets is not None and any(not getattr(wf.ann.get((i, nm)), "accepted", False) for nm in REQUIRED_LINES):
-            skipped.append(i); continue                                   # F8.31D-6: reported and skipped, like a failed set in the original; never silently measured
+            skipped.append(i); continue                                   # Reported and skipped, like a failed set in the original; never silently measured
         for name in REQUIRED_LINES:
             st = wf.ann.get((i, name)); vk = name[:2]
             if st is None or not st.accepted:
@@ -415,7 +414,7 @@ def prepare(wf: RF.RoomFrameWorkflow, owner: str, contract, cal, sources: dict, 
 
 
 # ------------------------------------------------------------------ the sandbox
-# F8.31C-1C: the old in-process ``BoundedSemaphore(1)`` is gone.  A module-level lock only coordinates the threads of ONE process and knew nothing about the calibration
+# The old in-process ``BoundedSemaphore(1)`` is gone.  A module-level lock only coordinates the threads of ONE process and knew nothing about the calibration
 # runner; the single reconstruction slot and the memory budget now live in ``resource_budget`` (cross-process, shared with calibration).
 
 
@@ -481,7 +480,7 @@ def _stage(request: ReconstructionRequest, job_dir: Path, limits: Reconstruction
         frames.append(row)
     doc = dict(schema=SCHEMA_REQUEST, calibration=request.calibration, frames=frames, line_sets=[dict(ls) for ls in request.line_sets])
     if worker_limits:
-        doc["limits"] = dict(worker_limits)                                       # F8.31C-1C: the granted ceiling for the worker's own watchdog (not used by any computation)
+        doc["limits"] = dict(worker_limits)                                       # The granted ceiling for the worker's own watchdog (not used by any computation)
     (job_dir / "request.json").write_text(json.dumps(doc, allow_nan=False)); return doc
 
 
@@ -491,7 +490,7 @@ WATCHDOG_EXIT_CODE = 86                           # the worker's own peak-RSS wa
 def _run_worker(request: ReconstructionRequest, limits: ReconstructionLimits, *, worker_cmd=None, workspace_root=None, cancel=None, coordinator=None, retention=None):
     """-> (worker output dict | None, failure | None, process info).  Never raises; always removes the job directory, the process tree and the memory reservation.
 
-    F8.31C-1C: admission goes through the application-wide ``resource_budget`` coordinator (shared with the calibration runner, cross-process, no queue).  BUSY (the single
+    admission goes through the application-wide ``resource_budget`` coordinator (shared with the calibration runner, cross-process, no queue).  BUSY (the single
     reconstruction slot is taken) and INSUFFICIENT_MEMORY (the budget cannot grant ``min_tree_rss_mb``) are different outcomes.  The ceiling enforced below is the GRANT."""
     info = dict(tree_peak_rss_mb=None, tree_cpu_s=None, cpu_limit_s=float(limits.cpu_limit_s), rss_checks=0, rss_fresh_checks=0, blind_polls=0, exit_code=None, wall_seconds=None, limit_mb=None, requested_limit_mb=limits.max_tree_rss_mb,
                 timeout_s=limits.timeout_s, budget=None, container_guard=dict(active=False, limit_mb=None, peak_used_mb=None), enforcement=None)
@@ -710,7 +709,7 @@ def assemble_result(request: ReconstructionRequest | None, *, worker_out=None, f
 
 # ------------------------------------------------------------------ resolution policy (reporting only)
 def resolution_policy(limits: ReconstructionLimits | None = None) -> dict:
-    """F8.31C-1C: what is validated, what is only exercised and what is merely allowed.  Describes behaviour; decides nothing.  Nothing is ever resized: the calibration, every video and
+    """What is validated, what is only exercised and what is merely allowed.  Describes behaviour; decides nothing.  Nothing is ever resized: the calibration, every video and
     every frame must have the same size (``CALIBRATION_VIDEO_SIZE_MISMATCH`` / ``FRAME_SIZE_MISMATCH``), and the only size rule is the explicit resource bound of ``JobLimits``."""
     jl = (limits or ReconstructionLimits()).job_limits
     return dict(initial_deployment_target_wh=[2160, 3840], target_is_a_guarantee=False, validated_on_real_recordings=[list(w) for w in RV.VALIDATED_FRAME_SIZES],
@@ -721,7 +720,7 @@ def resolution_policy(limits: ReconstructionLimits | None = None) -> dict:
 
 # ------------------------------------------------------------------ upload retention while a job runs
 class StoreRetention:
-    """F8.31C-1C: a BOUNDED job lease on the visitor's room-video ``ChunkStore`` uploads, held only while one reconstruction is using them.
+    """A BOUNDED job lease on the visitor's room-video ``ChunkStore`` uploads, held only while one reconstruction is using them.
 
     ``acquire`` re-checks ownership, that each required upload is still the one the frames were chosen from (``upload_id`` AND SHA-256, so an expired, deleted or replaced
     upload can never become valid again) and still intact, then protects those uploads from the sweeper, from deletion and from replacement.  ``heartbeat`` renews it and
@@ -790,7 +789,7 @@ def run_request(request: ReconstructionRequest, limits: ReconstructionLimits | N
 def run_visitor_reconstruction(wf: RF.RoomFrameWorkflow, owner: str, contract, cal, sources: dict, limits: ReconstructionLimits | None = None, *, worker_cmd=None,
                                workspace_root=None, cancel=None, coordinator=None, retention=None) -> dict:
     """Check every input, then run Method J once on this visitor's data.  Always returns a result dict (SUCCESS, QUESTIONABLE or FAILED); never raises.
-    ``retention`` (a ``StoreRetention``) protects the uploads for the whole call and is always released.  Not called by any page or service (F8.31C-1C does not enable it)."""
+    ``retention`` (a ``StoreRetention``) protects the uploads for the whole call and is always released.  Not called by any page or service (does not enable it)."""
     limits = limits or ReconstructionLimits(); t0 = time.monotonic()
     try:
         if retention is not None:

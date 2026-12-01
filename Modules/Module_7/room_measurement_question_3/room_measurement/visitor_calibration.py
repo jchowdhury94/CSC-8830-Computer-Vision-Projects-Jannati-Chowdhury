@@ -1,4 +1,4 @@
-"""Visitor calibration adapter (Phase 2B, Stage A).
+"""Visitor calibration adapter.
 
 Converts a visitor stereo-calibration model (the dict returned by ``stereo_measure.user_calibration.calibrate_stereo`` or
 ``stereo_measure.calibration_io.load_calibration``: K1, D1, K2, D2, R, T, E, F, baseline_mm, image_size_left/right) into the

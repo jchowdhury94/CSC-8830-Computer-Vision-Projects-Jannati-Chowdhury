@@ -1,4 +1,4 @@
-"""F8.31F: visitor-friendly quality feedback built ONLY from diagnostics the system really produces (no Streamlit import, no new measurement, no new threshold).
+"""visitor-friendly quality feedback built ONLY from diagnostics the system really produces (no Streamlit import, no new measurement, no new threshold).
 
 Every item answers four questions: what went wrong, which camera / video / stage is affected, what the visitor can do, and whether recording again is needed.
 States: ``failed`` | ``needs_improvement`` | ``completed`` | ``not_assessed``.
@@ -7,7 +7,7 @@ Where the diagnostics come from (nothing here measures anything itself):
 * calibration  - the accepted calibration's quality level and concern/problem texts (``f7_calibration`` / ``f8_calibration_bridge``).  Concerns are recognised by the fixed
                  message templates the calibration code emits; an unrecognised concern is shown verbatim with a general suggestion.
 * videos       - ``room_videos.assess_room_set`` errors and warnings (resolution / orientation / frame-rate / length / decode / duplicates).
-* boundaries   - Stage D refinement codes of every (frame set, boundary) (``room_frames.line_report``).
+* boundaries   - annotation backend refinement codes of every (frame set, boundary) (``room_frames.line_report``).
 * reconstruction - the typed failure and advisory codes of the backend (``visitor_messages``).
 
 What is NOT assessed, because no detector for it exists in the system: image blur of calibration frames, motion of the rig during a recording, focus or exposure changes between videos.  This
@@ -15,7 +15,7 @@ module never claims to have checked them.  A "completed" state means the checks 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import visitor_messages as VM
 
@@ -67,12 +67,14 @@ _CAL_RULES = (
     ("did not appear in enough regions", "The checkerboard covered too little of the frame.", "Film the calibration again and move the board into every region of the frame, including the corners.", RECALIBRATE),
     ("tilted by", "Too few views show the checkerboard tilted.", "Film the calibration again with the board tilted toward and away from the cameras.", RECALIBRATE),
     ("same distance", "The checkerboard was always at about the same distance.", "Film the calibration again with the board at near and far distances.", RECALIBRATE),
-    ("valid pairs were used", "Few usable checkerboard views were found.", "Film a longer calibration with more clear, well-lit views of the whole board.", RECALIBRATE),
+    ("valid pairs were used", "Few usable checkerboard views were found.", "Record more views with the whole board visible in both cameras, holding each pose still for about 2 seconds.", RECALIBRATE),
+    ("usable board poses", "Too few usable checkerboard poses were found.", "Record more poses with the whole board visible in both cameras, holding each one still for about 2 seconds.", RECALIBRATE),
+    ("valid stereo pairs are required", "Too few usable checkerboard poses were found.", "Record more poses with the whole board visible in both cameras, holding each one still for about 2 seconds.", RECALIBRATE),
     ("fits much worse", "At least one checkerboard view fits much worse than the others.", "Film the calibration again; keep the board still and fully visible in each view.", RECALIBRATE),
     ("board poses were discarded", "Many board views were discarded because the left and right corner matches could not be verified.", "Film the calibration again with the board clearly visible to both cameras at once.", RECALIBRATE),
     ("timing could not be verified", "The left and right calibration videos could not be matched in time.", "Film the calibration again, starting both cameras together and holding the board still for a moment.", RECALIBRATE),
     ("baseline you measured", "The distance you entered between the cameras differs from the calibrated one.", "Check the distance between the two lenses and enter it again. If it is right, recalibrate.", RECALIBRATE),
-    ("baseline", "The distance between the cameras is small compared with the board distance.", "Keep the cameras the same distance apart for all recordings; a larger gap helps if your rig allows it.", NONE),
+    ("of the board distance", "The distance between the cameras is small compared with the board distance.", "Keep the cameras the same distance apart for all recordings; a larger gap helps if your rig allows it.", NONE),
     ("principal point", "The calibration's image centre is unusual.", "Recalibrate with the same camera settings you use for the room videos.", RECALIBRATE),
     ("fx/fy", "The calibration's pixel shape is unusual.", "Recalibrate with the same camera settings you use for the room videos.", RECALIBRATE),
     ("capture mode", "The calibration may not match how the cameras were used.", "Record the room and the calibration in the same mode and resolution.", RECALIBRATE),
@@ -89,7 +91,9 @@ def calibration_feedback(level, concerns=(), problems=(), stereo_rms_px=None) ->
     items = []
     if lv == "failed":
         for p in (problems or ["The calibration failed its validity checks."]):
-            items.append(Item(FAILED, "calibration", "Camera calibration (both cameras)", "The calibration failed its validity checks.", "Film a new calibration pair and calibrate again.", RECALIBRATE, detail=str(p)))
+            known = next(((what, action) for key, what, action, _ in _CAL_RULES if key in str(p).lower() and "poses" in what.lower()), None)
+            what, action = known or ("The calibration failed its validity checks.", "Film a new calibration pair and calibrate again.")
+            items.append(Item(FAILED, "calibration", "Camera calibration (both cameras)", what, action, RECALIBRATE, detail=str(p)))
     for c in concerns or ():
         low = str(c).lower()
         for key, what, action, kind in _CAL_RULES:
@@ -105,10 +109,10 @@ def calibration_feedback(level, concerns=(), problems=(), stereo_rms_px=None) ->
 # ------------------------------------------------------------------ videos
 _VIDEO_RULES = (
     ("different frame sizes", "The left and right videos of one viewpoint have different frame sizes.", "Record both cameras with identical settings.", RERECORD),
-    ("do not all have the same frame size", "The four videos do not share one frame size.", "Use the same two cameras and settings for all four recordings.", RERECORD),
+    ("do not all have the same frame size", "The videos do not share one frame size.", "Use the same two cameras and settings for all recordings.", RERECORD),
     ("orientation", "The video orientation differs from the calibration.", "Record in the calibrated orientation, or recalibrate in the orientation you film in.", RERECORD),
     ("calibration is", "The video resolution differs from the calibration.", "Record at the calibrated resolution, or recalibrate at this resolution.", RERECORD),
-    ("same file", "Two slots hold the same file.", "Upload a different recording in each of the four boxes.", REUPLOAD),
+    ("same file", "Two slots hold the same file.", "Upload a different recording in each box.", REUPLOAD),
     ("could not be decoded", "The video could not be read.", "Re-export it (for example H.264 MP4) and upload it again.", REUPLOAD),
     ("duration", "The video is too short or too long.", "Trim or re-record the video.", RERECORD),
     ("frame count", "The video has too few frames.", "Record a longer clip.", RERECORD),
@@ -154,7 +158,7 @@ def video_feedback(report) -> list:
     return items
 
 
-# ------------------------------------------------------------------ boundaries (Stage D refinement codes; wording from annotation_ui.core.EXPLANATIONS)
+# ------------------------------------------------------------------ boundaries (annotation backend refinement codes; wording from annotation_ui.core.EXPLANATIONS)
 _VIEWPOINT = {"AL": "Viewpoint 1 · left camera", "PL": "Viewpoint 1 · right camera", "AR": "Viewpoint 2 · left camera", "PR": "Viewpoint 2 · right camera"}
 _KIND = {"corner": "wall corner", "ceilF": "ceiling edge"}
 
@@ -234,8 +238,8 @@ def reconstruction_feedback(failures=(), warnings=(), completed: bool = False, a
     return items
 
 
-# ------------------------------------------------------------------ F8.31G: grouped boundary-failure summary (presentation only; every original code and message stays in the workflow)
-# cause key -> (visitor guidance by boundary kind).  Only the failure codes Stage D really emits are mapped; anything else falls under "not_located".  No cause is claimed that
+# ------------------------------------------------------------------ grouped boundary-failure summary (presentation only; every original code and message stays in the workflow)
+# cause key -> (visitor guidance by boundary kind).  Only the failure codes annotation backend really emits are mapped; anything else falls under "not_located".  No cause is claimed that
 # no diagnostic supports: camera motion, blur and lighting are never named as a detected cause.
 CAUSE_ORDER = ("direction", "points", "border", "stale", "not_located")
 _CODE_CAUSE = {"UNREASONABLE_ORIENTATION": "direction", "LINE_TOO_SHORT": "points", "DUPLICATE_ENDPOINTS": "points", "WINDOW": "border", "SEARCH_WINDOW_OUT_OF_IMAGE": "border",
@@ -248,7 +252,7 @@ GUIDANCE = {
     "stale": lambda k: "This boundary could not be processed with the points it had. Mark it again with two points.",
     "not_located": lambda k: "The algorithm could not reliably locate this edge. Try placing two points directly on the visible boundary, farther apart.",
 }
-FRAME_SET_GUIDANCE = ("Some frame sets could not be processed. The original Method J workflow requires all five frame sets for boundary fitting and pose estimation.")
+FRAME_SET_GUIDANCE = ("Some frame sets could not be processed. This measurement requires all five frame sets.")
 RIG_HINT = "If the camera rig may have moved during a recording, keep it stationary when you record that viewpoint again."
 
 

@@ -1,8 +1,8 @@
-"""F8.30B: visitor calibration uncertainty and synthetic propagation.  BACKEND ONLY, wired to nothing live.
+"""Visitor calibration uncertainty and synthetic propagation.  BACKEND ONLY, wired to nothing live.
 
 What this module does
 ---------------------
-1. Loads the F8.29 ``calibration_observations`` record (strictly validated) plus the stored distortion model.
+1. Loads the ``calibration_observations`` record (strictly validated) plus the stored distortion model.
 2. Reproduces the saved calibration from those observations (tolerance check) with the UNCHANGED production solver
    ``stereo_measure.user_calibration.calibrate_stereo`` and the stored (never ``"auto"``) distortion model.
 3. Pair-preserving bootstrap: resamples complete accepted left/right pairs with replacement, recalibrates each resample and keeps the whole
@@ -184,7 +184,7 @@ def load_inputs(obs: dict, *, distortion_left, distortion_right, saved_params: d
 
 def inputs_from_document(doc: dict, config: UncertaintyConfig | None = None) -> CalibrationInputs:
     """From an ``f8.calibration_result/2`` document: observations validated against the same document's calibration, distortion model and saved K, D taken
-    from the document.  A /1 document, or one without observations, is 'unavailable' (the F8.29 status text), never an error to paper over."""
+    from the document.  A /1 document, or one without observations, is 'unavailable' (the status text), never an error to paper over."""
     st = CO.uncertainty_status(doc)
     if not st["available"]:
         raise UncertaintyUnavailable(st["reason"])
@@ -501,7 +501,7 @@ NOT_QUANTIFIED_ALWAYS = [
     "correlation between consecutive calibration stills (pairs are treated as independent; the true spread is probably larger)",
     "variability of which pairs were selected (only the used pairs are stored)",
     "non-Gaussian and correlated corner-detection error",
-    "boundary-annotation, floor-plane, registration and match-stability components (not part of F8.30B)",
+    "boundary-annotation, floor-plane, registration and match-stability components (not included here)",
     "generalisation beyond equipment on which Method J has been run",
 ]
 
@@ -578,7 +578,7 @@ def build_report(*, summary, mc, approx_comparison, classification, reproduction
     return dict(schema=SCHEMA, label=LABEL, claims=dict(confidence_interval=False, coverage_probability=None,
                                                          statement="Indicative uncertainty: repeatability under input resampling. Not a validated interval and no coverage is claimed."),
                 combined_estimate_complete=False,
-                combined_estimate_note="Only one Measured source exists in F8.30B (calibration); other Measured sources are not computed here, so the combined estimate is incomplete.",
+                combined_estimate_note="Only one Measured source exists (calibration); other Measured sources are not computed here, so the combined estimate is incomplete.",
                 components=components, reproduction=reproduction, representativeness=representativeness_, approximation=approx_comparison, sigma_points=sigma,
                 config=config.describe())
 

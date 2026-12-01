@@ -1,4 +1,4 @@
-"""F8.31C-2A: the TRUSTED service boundary between the visitor interface and the validated reconstruction backend (``room_reconstruction``).  No Streamlit import.
+"""The TRUSTED service boundary between the visitor interface and the validated reconstruction backend (``room_reconstruction``).  No Streamlit import.
 
 This is the only live file (besides the backend itself) allowed to name ``room_reconstruction``; it imports it lazily, and never imports Method J or the adapter.
 
@@ -108,6 +108,7 @@ def binding_of(owner: str, contract: dict | None, wf, sources: dict) -> dict | N
         videos = sorted((s, v.sha256, v.upload_id) for s, v in (sources or {}).items() if v is not None)
         b = dict(owner=RF.owner_digest(owner), calibration=RF.calibration_id(contract), videos=_digest(videos), method="three_viewpoint_wall_b", **wf.fingerprint())
         b["key"] = _digest(b)
+        b["video_ids"] = {s: uid for s, _, uid in videos}
         return b
     videos = sorted((s, v.sha256, v.upload_id) for s, v in (sources or {}).items() if v is not None)
     frames = [dict(frame_set=i, **{vk: (wf.full[(i, vk)]["index"], wf.full[(i, vk)]["fingerprint"]) for vk in RF.VIEW_KEYS if (i, vk) in wf.full}) for i in range(wf.n_sets)]
@@ -119,6 +120,7 @@ def binding_of(owner: str, contract: dict | None, wf, sources: dict) -> dict | N
                                                            list(st.acknowledged_codes))))
     b = dict(owner=RF.owner_digest(owner), calibration=RF.calibration_id(contract), videos=_digest(videos), frame_sets=_digest(frames), annotations=_digest(anns))
     b["key"] = _digest(b)
+    b["video_ids"] = {s: uid for s, _, uid in videos}                # which upload sat in each slot (not part of the key): tells an expired upload from a replaced one
     return b
 
 
@@ -168,6 +170,7 @@ class MeasurementRecord:
         self.binding: dict | None = None            # what ``result`` was computed from
         self.job_id: str | None = None
         self.notes: list = []                       # why an earlier result was discarded
+        self.inputs_expired = False                 # the result is kept, but some of the uploads it was computed from have expired
 
     @property
     def running(self) -> bool:
@@ -176,7 +179,7 @@ class MeasurementRecord:
     def discard(self, note: str | None = None):
         if self.job is not None and self.job.running:
             self.job.cancel.set(); self.job.cancelled = True
-        self.job = None; self.result = None; self.binding = None; self.job_id = None
+        self.job = None; self.result = None; self.binding = None; self.job_id = None; self.inputs_expired = False
         if note:
             self.notes.append(note)
 
@@ -327,7 +330,7 @@ class MeasurementService:
         ready_backend = False
         if wf is not None:
             rd = wf.readiness(); summary.update(n_frame_sets=wf.n_sets, frame_sets_usable=len(rd["usable_sets"]), frame_sets_skipped=[i + 1 for i in range(wf.n_sets) if i not in rd["usable_sets"]],
-                                                verticals_marked=sum(1 for i in range(wf.n_sets) for n in TVW.REQUIRED_LINES if wf.line_status(i, n) == "marked"), verticals_required=len(TVW.REQUIRED_LINES) * wf.n_sets)
+                                                verticals_marked=sum(1 for i in range(wf.n_sets) for n in wf.required_lines if wf.line_status(i, n) == "marked"), verticals_required=len(wf.required_lines) * wf.n_sets)
             prep = TVRUN.prepare(RR, wf, session.room_owner, session.contract, session.f6.job.cal, sources, check_limits)
             for f in prep.failures:
                 k = _item_of(f); k = k if k in ITEM_LABEL_3 else "frames"
@@ -346,7 +349,7 @@ class MeasurementService:
             probs = tuple(dict.fromkeys(items_p[key]))
             detail = {"calibration": (f"{summary['calibration_size_wh'][0]}×{summary['calibration_size_wh'][1]} px · baseline {summary['baseline_mm']:g} mm") if "calibration_size_wh" in summary else "not accepted",
                       "videos": f"{sum(1 for v in (summary.get('videos') or {}).values() if v)} of 6 uploaded", "frames": f"{summary.get('frame_sets_usable', 0)} of {summary.get('n_frame_sets', 0)} frame set(s) usable",
-                      "annotations": f"{summary.get('verticals_marked', 0)} vertical corner lines marked"}[key]
+                      "annotations": f"{summary.get('verticals_marked', 0)} required boundary lines marked"}[key]
             items.append(ReadinessItem(key, ITEM_LABEL_3[key], not probs, detail, None if not probs else step_of[key], probs, tuple(dict.fromkeys(items_c[key]))))
         ready = bool(ctx is not None and wf is not None and ready_backend and all(i.ok for i in items))
         b = binding_of(session.room_owner, session.contract, wf, sources) if ctx is not None else None
@@ -426,8 +429,29 @@ class MeasurementService:
             return True
         return False
 
+    CHANGED_INPUTS_NOTE = "Your calibration, a video, a frame or a boundary changed, so the previous measurement result was discarded."
+
+    def _upload_state(self, session, binding) -> str:
+        """'current' | 'expired' (some uploads of this result are gone, none was replaced) | 'replaced', judged from what the upload store holds now."""
+        ids = (binding or {}).get("video_ids")
+        store = self._svc.room_store
+        if not ids or store is None:
+            return "current"
+        store.sweep()
+        slots = store.job_status(session.room_owner)["slots"]
+        if any(s in slots and slots[s]["upload_id"] != uid for s, uid in ids.items()):
+            return "replaced"
+        return "expired" if any(s not in slots for s in ids) else "current"
+
+    def drop_if_replaced(self, session) -> None:
+        """Discard a finished result as soon as a different upload occupies one of its slots (so a later expiry can never bring it back)."""
+        rec: MeasurementRecord = session.measurement
+        if rec.result is not None and not rec.running and self._upload_state(session, rec.binding) == "replaced":
+            rec.discard(self.CHANGED_INPUTS_NOTE)
+
     def current(self, session) -> dict | None:
-        """The result of THIS visitor for exactly the CURRENT inputs, or None.  A result for any other inputs is discarded (with a note) and never returned."""
+        """The result of THIS visitor for its inputs, or None.  A result whose calibration, videos, frames or boundaries were changed is discarded (with a note) and never returned.
+        A result whose uploads merely EXPIRED is kept and marked ``inputs_expired``: it was computed from them, and nothing can be recalculated until they are uploaded again."""
         rec: MeasurementRecord = session.measurement
         if rec.result is None:
             return None
@@ -435,10 +459,24 @@ class MeasurementService:
         b = None
         if ctx is not None and session.frames is not None and not session.frames.closed:
             b = binding_of(session.room_owner, session.contract, session.frames, self._svc.room_sources(session))
-        if b is None or rec.binding is None or b["key"] != rec.binding.get("key") or b["owner"] != RF.owner_digest(session.room_owner):
-            rec.discard("Your calibration, a video, a frame or a boundary changed, so the previous measurement result was discarded.")
+        if b is not None and rec.binding is not None and b["key"] == rec.binding.get("key") and b["owner"] == RF.owner_digest(session.room_owner):
+            rec.inputs_expired = False
+            return rec.result
+        old = rec.binding or {}
+        if (ctx is not None and old.get("owner") == RF.owner_digest(session.room_owner) and old.get("calibration") == RF.calibration_id(session.contract)
+                and self._upload_state(session, old) == "expired"):
+            rec.inputs_expired = True
+            return rec.result
+        rec.discard(self.CHANGED_INPUTS_NOTE)
+        return None
+
+    def unchanged_result(self, session) -> dict | None:
+        """The held result when the inputs are still exactly the ones it was computed from, else None.  Read-only: nothing is discarded here."""
+        rec: MeasurementRecord = session.measurement
+        if rec.result is None or rec.binding is None or session.frames is None or session.frames.closed or self._svc.calibration_context(session) is None:
             return None
-        return rec.result
+        b = binding_of(session.room_owner, session.contract, session.frames, self._svc.room_sources(session))
+        return rec.result if b is not None and b["key"] == rec.binding.get("key") else None
 
     def invalidate(self, session, note: str | None = None):
         session.measurement.discard(note)

@@ -1,4 +1,4 @@
-"""Stage F8 PoC: message handling between the browser component and the ChunkStore (NO Streamlit import).
+"""Message handling between the browser component and the ChunkStore (NO Streamlit import).
 
 The browser sends one JSON message at a time through ``setComponentValue``; Python answers with an ack that is passed back to the component as
 an argument. Every message carries a ``msg_id``. Streamlit re-delivers the component's last value on every rerun, so a message is processed

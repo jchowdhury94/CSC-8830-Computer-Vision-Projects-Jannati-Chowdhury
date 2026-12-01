@@ -13,9 +13,8 @@ from .user_calibration import _epipolar_px
 
 MIN_EDGE_MM = 1.0
 OPPOSITE_EDGE_WARN_RATIO = 1.25   # a rectangle's opposite edges should be close in length
-# Defaults for models that carry no calibration metrics (Model B): fixed values chosen for that setup.
-DEPTH_WARN_MM = (200.0, 3000.0)   # far outside the ~700-850 mm range Model B was validated at
-EPIPOLAR_WARN_PX = 150.0          # the saved notebook corners reach ~51 px with Model B (stereo RMS 4.9 px)
+# Default for calibrations that carry no epipolar residuals. There is no default depth range: depth advice needs board distances.
+EPIPOLAR_WARN_PX = 150.0
 # Calibration-derived thresholds (heuristics): scale with the calibration's own epipolar residual and board distances.
 EPIPOLAR_FACTOR = 3.0             # warn above 3x the worst calibration epipolar residual ...
 EPIPOLAR_FLOOR_FRACTION = 0.004   # ... but never below 0.4% of the longest image side (hand-picked corners are less exact)
@@ -47,7 +46,7 @@ def thresholds_from_calibration(model):
     depth_basis ('default' | 'calibration_board_distance') and source ('default' | 'calibration').
     """
     th = dict(source="default", epipolar_warn_px=EPIPOLAR_WARN_PX, epipolar_basis="raw_right_image",
-              depth_range_mm=DEPTH_WARN_MM, depth_basis="default")
+              depth_range_mm=None, depth_basis="default")
     stats = (model.get("metrics") or {}).get("epipolar_px")
     sizes = [model.get(k) for k in ("image_size_left", "image_size_right") if model.get(k)] or [model.get("image_size")]
     sizes = [size for size in sizes if size]
@@ -139,12 +138,11 @@ def measure_points(model, left_px, right_px, truth=None, thresholds=None):
     if th["epipolar_warn_px"] is not None:
         if th["epipolar_basis"] == "calibration_residual":
             if epi_res.max() > th["epipolar_warn_px"]:
-                warnings.append(f"A corner pair is {epi_res.max():.0f} px from its epipolar line after lens-distortion correction, above "
-                                f"the {th['epipolar_warn_px']:.0f} px guide derived from this calibration's own epipolar residuals "
-                                "(a heuristic); the corners may not match the same physical points. The measurement was still calculated.")
+                warnings.append(f"A corner pair is {epi_res.max():.0f} px from its epipolar line (guide {th['epipolar_warn_px']:.0f} px). "
+                                "Check that both images use the same physical corners. The measurement was still calculated.")
         elif epi.max() > th["epipolar_warn_px"]:
             warnings.append(f"A right-image corner is {epi.max():.0f} px from the epipolar line of its left-image corner "
-                            f"(threshold {th['epipolar_warn_px']:.0f} px); the corners may not match the same physical points.")
+                            f"(guide {th['epipolar_warn_px']:.0f} px). Check that both images use the same physical corners.")
 
     summary = dict(valid=not errors)
     if finite and not errors:
@@ -161,11 +159,8 @@ def measure_points(model, left_px, right_px, truth=None, thresholds=None):
         if lo_hi is not None and (z.mean() < lo_hi[0] or z.mean() > lo_hi[1]):
             if th["depth_basis"] == "calibration_board_distance":
                 near, far = lo_hi[0] / DEPTH_RANGE_FACTORS[0], lo_hi[1] / DEPTH_RANGE_FACTORS[1]
-                warnings.append(f"Mean Z-depth {z.mean():.0f} mm is more than a factor of 2 outside the board distances used in "
-                                f"calibration ({near:.0f}-{far:.0f} mm); the calibration has not been checked at this distance, so "
-                                "the estimate is less reliable. The measurement was still calculated.")
-            elif th["depth_basis"] == "default":
-                warnings.append(f"Mean Z-depth {z.mean():.0f} mm is far outside the ~700-850 mm range this calibration was tested at.")
+                warnings.append(f"Mean Z-depth {z.mean():.0f} mm is well outside the checkerboard distances used in calibration "
+                                f"({near:.0f}-{far:.0f} mm), so the estimate may be less accurate.")
             else:
                 warnings.append(f"Mean Z-depth {z.mean():.0f} mm is outside the allowed range {lo_hi[0]:.0f}-{lo_hi[1]:.0f} mm.")
         width_truth, height_truth = truth if truth is not None else (None, None)

@@ -1,4 +1,4 @@
-"""F8.31C-1C: container-aware memory budget and application-wide worker coordination (NO Streamlit import; standard library plus ``monitor``).
+"""container-aware memory budget and application-wide worker coordination (NO Streamlit import; standard library plus ``monitor``).
 
 Why this exists.  The calibration runner and the room-reconstruction backend each started sandboxed workers with their own, independent memory limit
 (the reconstruction default, 6144 MB, was never matched to the real container) and the reconstruction limit covered the WORKER tree only.  This module
@@ -58,7 +58,7 @@ KINDS = HEAVY_KINDS + LIGHT_KINDS
 MAX_ACTIVE_PER_KIND = 1             # one calibration and one reconstruction at a time; no queue
 MAX_LIGHT_ENV, MAX_LIGHT_RANGE = "F8_MAX_LIGHT_JOBS", (1, 8)
 MAX_LIGHT_DEFAULT = 2               # frame / validation jobs that may run together (not per kind: they are the same kind of load)
-# (desired, minimum) MB a light job claims.  PLANNING values, not measurements: the RSS of a decode worker has not been measured on Cloud (an estimate is 0.3-0.8 GB; see the Phase D report).
+# (desired, minimum) MB a light job claims.  PLANNING values, not measurements: the RSS of a decode worker has not been measured on Cloud (an estimate is 0.3-0.8 GB).
 # A claim is an accounting entry: it keeps heavy jobs from being admitted on top of it.  It is not an enforced ceiling (those workers keep their own timeout and address-space cap).
 LIGHT_CLAIMS_MB = {"frames": (768.0, 512.0), "validation": (512.0, 256.0)}
 GRANTED, BUSY, INSUFFICIENT_MEMORY = "GRANTED", "BUSY", "INSUFFICIENT_MEMORY"

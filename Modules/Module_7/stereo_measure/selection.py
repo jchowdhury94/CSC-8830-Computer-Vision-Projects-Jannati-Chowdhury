@@ -39,7 +39,7 @@ def _size_message(side, oriented, stored, orientation, expected, other_size):
     (w, h), (ew, eh) = oriented, expected
     text = (f"The {side} image is {w} x {h} px after applying its EXIF orientation (stored {stored[0]} x {stored[1]}, orientation "
             f"tag {orientation}), but the {side} camera of the active calibration uses {ew} x {eh} px. "
-            "The app does not resize or rotate uploads.")
+            "Uploads are not resized or rotated to fit.")
     if oriented == (eh, ew):
         text += " The image looks rotated by 90 degrees relative to the calibration photos: use the same orientation as in calibration."
     elif other_size is not None and oriented == tuple(other_size) and tuple(other_size) != expected:
@@ -82,19 +82,18 @@ def compare_camera_metadata(actual, expected, side, other_expected=None):
                 hint = f" This matches the {'right' if side == 'left' else 'left'}-camera calibration setup, so the images may be swapped."
             out.append(dict(code=f"{key}_mismatch", message=(
                 f"The {side} image's {label} is '{actual[key]}', but the calibration's {side} camera was '{expected[key]}'. "
-                f"A different camera or lens would invalidate the calibration; EXIF alone cannot confirm either way.{hint}")))
+                f"Use the calibrated camera and lens.{hint}")))
     for key, label, unit, tol in (("focal_length_mm", "focal length", "mm", None), ("focal_length_35mm", "35 mm-equivalent focal length", "mm", FOCAL_35MM_TOLERANCE)):
         if key in expected and present(key):
             tolerance = tol if tol is not None else max(FOCAL_TOLERANCE_MM, 0.01 * float(expected[key]))
             if abs(float(actual[key]) - float(expected[key])) > tolerance:
                 out.append(dict(code=f"{key}_mismatch", message=(
                     f"The {side} image's {label} is {float(actual[key]):.3f} {unit}, but the calibration photos used "
-                    f"{float(expected[key]):.3f} {unit}; a different lens or zoom would invalidate the calibration.")))
+                    f"{float(expected[key]):.3f} {unit}. Use the same lens and zoom as in calibration.")))
     if "orientation" in expected and int(actual.get("orientation") or 1) != int(expected["orientation"]):
         out.append(dict(code="orientation_differs", message=(
             f"The {side} image's EXIF orientation tag is {actual.get('orientation') or 1}, but the calibration photos used "
-            f"{expected['orientation']}. The image size matches, but the camera may have been held differently; confirm the rig "
-            "and orientation are the same as in calibration.")))
+            f"{expected['orientation']}. Check that the camera was held as it was during calibration.")))
     missing = [label for key, label in (("make", "make"), ("model", "model"), ("lens_model", "lens"), ("focal_length_mm", "focal length"),
                                         ("focal_length_35mm", "35 mm focal length")) if key in expected and not present(key)]
     if missing:
@@ -238,15 +237,6 @@ def draw_points(img, shown_pts, close=False, radius=7, font_scale=0.7, names=Fal
     return im
 
 
-def draw_crosshair(img, pos, color=(255, 255, 255), arm=14):
-    im = img.copy()
-    x, y = int(round(pos[0])), int(round(pos[1]))
-    for c, t in (((0, 0, 0), 3), (color, 1)):
-        cv2.line(im, (x - arm, y), (x + arm, y), c, t, cv2.LINE_AA)
-        cv2.line(im, (x, y - arm), (x, y + arm), c, t, cv2.LINE_AA)
-    return im
-
-
 def guide_image(size=(360, 260)):
     """Schematic of a rectangle with its four numbered corners."""
     w, h = size
@@ -256,3 +246,57 @@ def guide_image(size=(360, 260)):
     cv2.rectangle(im, pts[0], pts[2], (90, 90, 100), 2)
     im = draw_points(im, pts, close=True, radius=9, font_scale=0.6, names=True)
     return im
+
+
+# ---- corner-order checks -------------------------------------------------------------------------------------------------
+
+MIN_CORNER_SEPARATION_PX = 5.0      # closer than this in original pixels is treated as the same point
+MIN_AREA_FRACTION = 0.01            # quadrilateral area / longest side squared; below this the corners are nearly on one line
+EDGE_TILT_ADVICE_DEG = 60.0         # advisory: TL -> TR far from left-to-right
+EDGE_MISMATCH_ADVICE_DEG = 45.0     # advisory: TL -> TR directions differ this much between the two images
+
+
+def _segments_cross(a, b, c, d):
+    side = lambda p, q, r: np.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))   # noqa: E731
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def check_corners(points):
+    """(errors, advice) for four corners of one image, ordered TL, TR, BR, BL, in original pixels (x right, y down).
+
+    A rectangle seen from the front stays a convex quadrilateral running clockwise on screen under any rotation or perspective, so
+    anything else is an error. Which corner comes first cannot be known from geometry; a strongly turned first edge is only advice.
+    Nothing is reordered.
+    """
+    p = np.asarray(points, np.float64).reshape(4, 2)
+    for i in range(4):
+        for j in range(i + 1, 4):
+            if np.linalg.norm(p[i] - p[j]) < MIN_CORNER_SEPARATION_PX:
+                return [f"{CORNER_NAMES[i]} and {CORNER_NAMES[j]} are at almost the same point. Select four different corners."], []
+    if _segments_cross(p[0], p[1], p[2], p[3]) or _segments_cross(p[1], p[2], p[3], p[0]):
+        return ["The outline crosses itself. Select the corners in order: TL, TR, BR, BL."], []
+    edges = np.roll(p, -1, axis=0) - p
+    area = 0.5 * float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))     # positive = clockwise on screen
+    if abs(area) < MIN_AREA_FRACTION * float((edges ** 2).sum(1).max()):
+        return ["The four corners are nearly on one line. Select the corners of a rectangular face."], []
+    turns = edges[:, 0] * np.roll(edges[:, 1], -1) - edges[:, 1] * np.roll(edges[:, 0], -1)
+    if not ((turns > 0).all() or (turns < 0).all()):
+        return ["The corners do not outline a rectangle. Check each corner and the order TL, TR, BR, BL."], []
+    if area < 0:
+        return ["The corners run anticlockwise. Select them clockwise: TL, TR, BR, BL."], []
+    angle = float(np.degrees(np.arctan2(edges[0, 1], edges[0, 0])))
+    if abs(angle) > EDGE_TILT_ADVICE_DEG:
+        return [], ["The TL to TR edge does not run left to right. Width is measured along this edge, so check the order unless the "
+                    "object is turned in the photograph."]
+    return [], []
+
+
+def check_corner_match(left_points, right_points):
+    """Advice when the first edge points in clearly different directions in the two images (a likely different starting corner)."""
+    angles = []
+    for points in (left_points, right_points):
+        p = np.asarray(points, np.float64).reshape(4, 2)
+        angles.append(np.degrees(np.arctan2(*(p[1] - p[0])[::-1])))
+    if abs((angles[0] - angles[1] + 180) % 360 - 180) > EDGE_MISMATCH_ADVICE_DEG:
+        return ["The TL to TR edge points in different directions in the two images. Check that both start at the same physical corner."]
+    return []

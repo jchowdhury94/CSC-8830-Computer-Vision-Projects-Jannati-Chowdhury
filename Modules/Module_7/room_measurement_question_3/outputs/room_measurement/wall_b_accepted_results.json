@@ -1,14 +1,14 @@
 {
   "schema": "csc8830.module7.wall_b_accepted_results.v1",
-  "description": "Accepted Wall B (room length) measurements of the author's offline three-viewpoint experiment, recorded here as evidence. Values are the regression references used by the repository's tests; this file is not read by the application.",
+  "description": "Accepted Wall B (room length) measurements of the author's offline three-viewpoint experiment. The Room Measurement results page reads this file, and the values are the regression references of the real-recording test.",
   "measurement": "Wall B room length, three viewpoints (six videos: left and right camera at each viewpoint)",
   "method": {
-    "code": "Modules/Module_7/room_measurement/three_view_wall_b.py",
+    "code": "Modules/Module_7/room_measurement_question_3/room_measurement/three_view_wall_b.py",
     "classical_computer_vision_only": true,
     "summary": "Independent stereo pose per viewpoint with the baseline fixed; robust floor plane per viewpoint; rigid registration of viewpoints 1 and 3 onto viewpoint 2 from cross-view matches; the two outer bottom wall corners are the intersections of the vertical-edge planes with each floor; the length is the 3D distance between them. The corners come from the author's hand-placed boundary annotations."
   },
   "calibration": {
-    "file": "Modules/Module_7/calibration/room_video/room_video_recipe_a_calibration.json",
+    "file": "Modules/Module_7/room_measurement_question_3/calibration/room_video/room_video_recipe_a_calibration.json",
     "sha256": "d6d3b4870229a62c18a5542a5d0611619e2cce4e3258914697e7c0ba91ca5d43",
     "image_size_wh": [
       2160,
@@ -17,7 +17,7 @@
     "physical_baseline_mm": 225.0
   },
   "inputs_not_published": {
-    "note": "The original recordings and the hand-made annotation file are private, are excluded from Git and are not included here. They are listed by file name only; anyone re-running the experiment must supply their own files with these names and layout under Modules/Module_7/data/room_measurement/wall_b_three_viewpoints/.",
+    "note": "The original recordings are private and are not included in the repository. They are listed by file name only; anyone re-running the experiment must supply files with these names under Modules/Module_7/room_measurement_question_3/data/room_measurement/wall_b_three_viewpoints/. The hand-placed boundary annotations are included: Modules/Module_7/room_measurement_question_3/room_measurement/config/wall_b_three_viewpoint_annotations.json.",
     "videos": [
       "left_air_2_1.MOV",
       "left_air_2_2.MOV",
@@ -26,7 +26,7 @@
       "right_pro_2_2.MOV",
       "right_pro_2_3.MOV"
     ],
-    "annotations_file": "wall_b_three_viewpoint_annotations_backup_20261120.json"
+    "annotations_file": "wall_b_three_viewpoint_annotations.json"
   },
   "accepted_results": {
     "unit": "mm",
@@ -54,15 +54,14 @@
   "regression_check": {
     "tolerance_mm": 5.0,
     "meaning": "An algorithm-regression tolerance only: it states how closely a re-run of the same code on the same recordings and annotations must reproduce the accepted values above. It is NOT the physical accuracy of the stereo method and must not be read as a +/-5 mm real-world accuracy.",
-    "description": "The tests re-run the production three-viewpoint path on the private recordings and require each frame set, and their mean, to agree with the accepted values within the tolerance. They run only when the recordings are present and M7_REAL_VIDEO_TESTS=1.",
+    "description": "The test re-runs the three-viewpoint reconstruction on the private recordings with the committed annotations and requires each frame set to agree with the accepted values within the tolerance. It runs only when the recordings are present and M7_REAL_VIDEO_TESTS=1.",
     "tests": [
-      "Modules/Module_7/visitor_workflow/tests/test_f8_35_real_three_view.py (values to 3 decimals)",
-      "Modules/Module_7/room_measurement/tests/test_three_view_real_data.py (values rounded to 1 mm: 3791, 3812, 3804)"
+      "Modules/Module_7/room_measurement_question_3/room_measurement/tests/test_three_view_real_data.py (values rounded to 1 mm: 3791, 3812, 3804)"
     ]
   },
   "comparison_with_tape_measurement": {
     "tape_measured_length_mm": 3937,
-    "source": "recorded in the docstring of Modules/Module_7/room_measurement/tests/test_three_view_real_data.py, which states that this value is deliberately not used by the estimation or the tests",
+    "source": "recorded in the docstring of Modules/Module_7/room_measurement_question_3/room_measurement/tests/test_three_view_real_data.py, which states that this value is deliberately not used by the estimation or the tests",
     "mean_difference_mm": -134.722,
     "mean_difference_percent": -3.42,
     "caveats": [
@@ -74,7 +73,7 @@
   },
   "notes": [
     "The repository's regression tests classify this result as approximate (MEASURED_WITH_WARNINGS): the recordings are usable but not clean.",
-    "The three frame sets share one set of annotations per viewpoint; their small spread is not a measurement uncertainty.",
-    "Visitor-application runs on the same recordings give different numbers (see Modules/Module_7/README.md); those are checks of the application, not accepted results."
+    "Each frame set has its own manually placed annotations of the same wall edges; the small spread across frame sets is not a measurement uncertainty.",
+    "Visitor-application runs on the same recordings are checks of the application, not accepted results."
   ]
 }

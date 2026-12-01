@@ -1,4 +1,4 @@
-"""Stage F8.10: durable-enough storage for calibration RESULTS, independent of Streamlit ``session_state`` (NO Streamlit import; standard library only).
+"""durable-enough storage for calibration RESULTS, independent of Streamlit ``session_state`` (NO Streamlit import; standard library only).
 
 What this is, and is not
 ------------------------
@@ -10,7 +10,7 @@ What this is, and is not
 * It is NOT permanent. On Streamlit Community Cloud the local disk is ephemeral: an app restart, redeploy, reboot or resource-limit restart erases it.
   Results are also deleted after ``ttl_s`` (default 24 h) and the folder is bounded. The DOWNLOAD button is the only durable copy: download it.
 * Original video content is never stored: only metadata, SHA-256 digests, frame indices and calibration numbers.
-* F8.29 (schema /2): also the checkerboard corner observations the calibration was computed from (pixel coordinates only), so a later phase can estimate
+* also the checkerboard corner observations the calibration was computed from (pixel coordinates only), so later analysis can estimate
   calibration uncertainty. They are validated and size-bounded on save. Schema /1 documents remain readable.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 MiB = 1024 * 1024
-import calibration_observations as CO                              # F8.29 (standard library only)
+import calibration_observations as CO                              # (standard library only)
 
 SCHEMA = CO.RESULT_SCHEMA_V2                                       # new documents are /2; /1 documents still load (see CO.parse_result_document)
 SCHEMA_V1 = CO.RESULT_SCHEMA_V1
@@ -97,7 +97,7 @@ def build_result_document(res: dict, *, code: str, settings: dict | None = None,
     """The structured, bounded result written for every outcome. ``res`` is the supervisor's result dict. Detections (per-frame corner dumps) and
     server paths are NOT copied; selected poses are stored as frame indices.
 
-    F8.29 (schema /2): ``calibration_observations`` holds the corner sets actually used by the calibration (see ``calibration_observations``), validated against
+    ``calibration_observations`` holds the corner sets actually used by the calibration (see ``calibration_observations``), validated against
     the calibration stored in the same document. If they are missing or invalid the key is None and ``calibration_observations_status`` says why; the
     calibration itself is still saved."""
     res = res or {}; cal = res.get("calibration") or {}; model = res.get("model") or {}; ass = res.get("assessment") or {}

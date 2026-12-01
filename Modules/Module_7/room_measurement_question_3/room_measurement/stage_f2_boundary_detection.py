@@ -1,11 +1,11 @@
-"""Stage F2 (Module 7 Part 3, Phase 2B): AUTOMATIC room-boundary candidate detection -- isolated prototype.
+"""AUTOMATIC room-boundary candidate detection -- isolated prototype.
 
-Finds, in Stage C selected frames, candidate lines for the six boundaries the unchanged Phase 1 reconstruction needs
+Finds, in frame selection selected frames, candidate lines for the six boundaries the unchanged original-estimator reconstruction needs
 (top_variant=0):  placement_1: AL_corner PL_corner PL_ceilF ;  placement_2: AR_corner PR_corner PR_ceilF.
 
 Method (classical, CPU, numpy + OpenCV only -- no model weights, no new dependency)
 -----------------------------------------------------------------------------------
-1. Work at reduced scale (``SCALE``) on the lens-undistorted frame (the same ``cv2.undistort`` Stage D uses).  Invalid (black) strips
+1. Work at reduced scale (``SCALE``) on the lens-undistorted frame (the same ``cv2.undistort`` annotation backend uses).  Invalid (black) strips
    left by undistortion are filled by row-wise replication and excluded, so they cannot create edges.
 2. Response = gradient of the lightly blurred image minus gradient of a heavily blurred image: a band-pass step detector that removes the
    smooth wall shading that otherwise dominates (wall corners here are 8-10 gray-level steps).  Clipped, so a strong edge cannot outweigh
@@ -28,7 +28,7 @@ Method (classical, CPU, numpy + OpenCV only -- no model weights, no new dependen
      UNCERTAIN    a plausible candidate exists but any of those conditions fails; several candidates are returned
      NOT_DETECTED no candidate with enough support/length.
 
-Coordinates: candidate lines are UNDISTORTED FULL-RESOLUTION pixels (``coordinate_space='undistorted_full'``), a space Stage D accepts
+Coordinates: candidate lines are UNDISTORTED FULL-RESOLUTION pixels (``coordinate_space='undistorted_full'``), a space annotation backend accepts
 directly.  Nothing here reads ground truth, annotations, line equations or dimensions of the original room.
 Protocol priors used (documented, room-independent): placement 1 shows the LEFT corner, placement 2 the RIGHT corner of the same wall;
 ceilF extends from the apex toward the interior of the wall that carries the corner on its far side (right for placement 1, left for 2).
@@ -50,7 +50,7 @@ SCALE = 0.25
 MAX_GAIN = 3.0                     # auto-contrast gain is bounded: a frame with almost no dynamic range must not have its noise/shading stretched without limit
 NORM_RANGE = 200.0                 # the 2nd-98th percentile range of every frame is stretched to this many gray levels (auto-contrast)
 STATUSES = ("DETECTED", "UNCERTAIN", "NOT_DETECTED")
-# (view key, boundary type) required for top_variant=0, in Stage D naming
+# (view key, boundary type) required for top_variant=0, in annotation backend naming
 REQUIRED_BOUNDARIES = tuple((vk, bt) for vk, bt in (("AL", "corner"), ("PL", "corner"), ("PL", "ceilF"), ("AR", "corner"), ("PR", "corner"), ("PR", "ceilF")))
 PLACEMENT_OF = {"AL": "placement_1", "PL": "placement_1", "AR": "placement_2", "PR": "placement_2"}
 
@@ -186,7 +186,7 @@ class Candidate:
         return dict(kind=self.kind, a=self.slope, b=self.pos - self.slope * c)
 
     def full_line(self, H, W, scale=SCALE):
-        """Line in undistorted full-resolution px, in the dict form used by Stage D (kind, a, b, span)."""
+        """Line in undistorted full-resolution px, in the dict form used by annotation backend (kind, a, b, span)."""
         l = self.line_small(H, W); a = l["a"]; b = l["b"] / scale
         return dict(kind=self.kind, a=a, b=b, span=(self.seg[0] / scale, self.seg[1] / scale))
 
@@ -409,7 +409,7 @@ def rank_with_junction(p: Prepared, placement: str, cands: dict, limits: Detecto
 
 
 def detect_set(frames: Mapping, cal, *, set_index=None, frame_indices: Mapping | None = None, fingerprints: Mapping | None = None, limits: DetectorLimits = DEFAULT_LIMITS) -> dict:
-    """Automatic detection for ONE Stage C frame set.  ``frames``: {AL,PL,AR,PR: grayscale full-res (lens-distorted) frame}.
+    """Automatic detection for ONE frame selection frame set.  ``frames``: {AL,PL,AR,PR: grayscale full-res (lens-distorted) frame}.
     Returns {'boundaries': {boundary_id: BoundaryResult}, 'timing_s': ..., 'n_candidates': ...}.  Does not touch ground truth."""
     t_all = time.perf_counter(); res = {}; prepared = {}; timing = {}
     for vk in ("AL", "PL", "AR", "PR"):
@@ -449,10 +449,10 @@ def detect_set(frames: Mapping, cal, *, set_index=None, frame_indices: Mapping |
                 n_candidates={k: len(v.candidates) for k, v in res.items()}, _prepared=prepared)
 
 
-# ------------------------------------------------------------------ Stage D integration
+# ------------------------------------------------------------------ annotation backend integration
 def candidate_to_annotation(result: BoundaryResult, rank: int | None = None, *, set_index=None, annotation_id=None) -> dict:
-    """Convert a candidate (default: the selected one) into the EXISTING Stage D two-point annotation (undistorted_full).  Frame identity is
-    carried unchanged; no second line-fitting pipeline is created -- Stage D's refinement runs on this."""
+    """Convert a candidate (default: the selected one) into the EXISTING annotation backend two-point annotation (undistorted_full).  Frame identity is
+    carried unchanged; no second line-fitting pipeline is created -- annotation backend's refinement runs on this."""
     rank = rank or result.selected_rank
     if rank is None: raise ValueError(f"{result.boundary_id}: no candidate to convert ({result.status})")
     c = result.candidates[rank - 1]; pts = c["endpoints_undistorted_full"]
@@ -462,5 +462,5 @@ def candidate_to_annotation(result: BoundaryResult, rank: int | None = None, *, 
 
 
 def run_stage_d(result: BoundaryResult, ctx, cal, rank=None, limits=V.DEFAULT_LIMITS, **kw):
-    """Run Stage D (``process_annotation``) on a candidate; the candidate itself is never substituted for a failed refinement."""
+    """Run annotation backend (``process_annotation``) on a candidate; the candidate itself is never substituted for a failed refinement."""
     return V.process_annotation(candidate_to_annotation(result, rank), ctx, cal, limits, **kw)

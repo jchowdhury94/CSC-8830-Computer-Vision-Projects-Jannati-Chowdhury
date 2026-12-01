@@ -1,0 +1,178 @@
+{
+ "schema": "csc8830.module7.room_calibration_and_boundary_images.v1",
+ "checkerboard": {
+  "note": "Representative detections from the calibration recordings; not the recorded inputs of the calibration fit and not a synchronised pair.",
+  "inner_corners": [
+   8,
+   6
+  ],
+  "images": [
+   {
+    "file": "calibration_checkerboard_left.jpg",
+    "camera": "left",
+    "source_video": "left_air.MOV",
+    "frame_index": 2582,
+    "crop_xywh": [
+     72,
+     1676,
+     1311,
+     983
+    ],
+    "size_wh": [
+     800,
+     600
+    ]
+   },
+   {
+    "file": "calibration_checkerboard_right.jpg",
+    "camera": "right",
+    "source_video": "right_pro.MOV",
+    "frame_index": 3567,
+    "crop_xywh": [
+     737,
+     605,
+     1321,
+     991
+    ],
+    "size_wh": [
+     800,
+     600
+    ]
+   }
+  ]
+ },
+ "length_boundaries": {
+  "note": "Saved annotations drawn on the original lens-distorted frames; nothing was refined, inferred or reconstructed.",
+  "annotation_file": "wall_b_three_viewpoint_annotations.json",
+  "source_size_wh": [
+   2160,
+   3840
+  ],
+  "images": [
+   {
+    "file": "length_boundaries_frame60_viewpoint1_left.jpg",
+    "camera": "left",
+    "viewpoint": 1,
+    "frame_index": 60,
+    "source_video": "left_air_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame60_viewpoint1_right.jpg",
+    "camera": "right",
+    "viewpoint": 1,
+    "frame_index": 60,
+    "source_video": "right_pro_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame60_viewpoint3_left.jpg",
+    "camera": "left",
+    "viewpoint": 3,
+    "frame_index": 60,
+    "source_video": "left_air_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame60_viewpoint3_right.jpg",
+    "camera": "right",
+    "viewpoint": 3,
+    "frame_index": 60,
+    "source_video": "right_pro_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame150_viewpoint1_left.jpg",
+    "camera": "left",
+    "viewpoint": 1,
+    "frame_index": 150,
+    "source_video": "left_air_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame150_viewpoint1_right.jpg",
+    "camera": "right",
+    "viewpoint": 1,
+    "frame_index": 150,
+    "source_video": "right_pro_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame150_viewpoint3_left.jpg",
+    "camera": "left",
+    "viewpoint": 3,
+    "frame_index": 150,
+    "source_video": "left_air_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame150_viewpoint3_right.jpg",
+    "camera": "right",
+    "viewpoint": 3,
+    "frame_index": 150,
+    "source_video": "right_pro_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame240_viewpoint1_left.jpg",
+    "camera": "left",
+    "viewpoint": 1,
+    "frame_index": 240,
+    "source_video": "left_air_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame240_viewpoint1_right.jpg",
+    "camera": "right",
+    "viewpoint": 1,
+    "frame_index": 240,
+    "source_video": "right_pro_2_1.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame240_viewpoint3_left.jpg",
+    "camera": "left",
+    "viewpoint": 3,
+    "frame_index": 240,
+    "source_video": "left_air_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   },
+   {
+    "file": "length_boundaries_frame240_viewpoint3_right.jpg",
+    "camera": "right",
+    "viewpoint": 3,
+    "frame_index": 240,
+    "source_video": "right_pro_2_3.MOV",
+    "annotation": "saved vertical wall-corner line (two points)",
+    "scale": 0.2222222222222222
+   }
+  ]
+ },
+ "bytes": {
+  "calibration_checkerboard_left.jpg": 52717,
+  "calibration_checkerboard_right.jpg": 50948,
+  "length_boundaries_frame60_viewpoint1_left.jpg": 81768,
+  "length_boundaries_frame60_viewpoint1_right.jpg": 77896,
+  "length_boundaries_frame60_viewpoint3_left.jpg": 92420,
+  "length_boundaries_frame60_viewpoint3_right.jpg": 81306,
+  "length_boundaries_frame150_viewpoint1_left.jpg": 81966,
+  "length_boundaries_frame150_viewpoint1_right.jpg": 78290,
+  "length_boundaries_frame150_viewpoint3_left.jpg": 92334,
+  "length_boundaries_frame150_viewpoint3_right.jpg": 82153,
+  "length_boundaries_frame240_viewpoint1_left.jpg": 81968,
+  "length_boundaries_frame240_viewpoint1_right.jpg": 78476,
+  "length_boundaries_frame240_viewpoint3_left.jpg": 92110,
+  "length_boundaries_frame240_viewpoint3_right.jpg": 82017
+ }
+}

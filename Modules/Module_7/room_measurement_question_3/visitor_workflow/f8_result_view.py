@@ -1,4 +1,4 @@
-"""F8.31C-2A: the visitor-facing VIEW MODEL of one ``f8.visitor_reconstruction/1`` result (pure Python: no Streamlit, no OpenCV, no backend import).
+"""The visitor-facing VIEW MODEL of one ``f8.visitor_reconstruction/1`` result (pure Python: no Streamlit, no OpenCV, no backend import).
 
 It only PRESENTS a result the backend already decided.  It never changes a number, a status or a success / failure decision:
 
@@ -6,7 +6,7 @@ It only PRESENTS a result the backend already decided.  It never changes a numbe
   metres: the method's own accuracy is not claimed to be better);
 * a FAILED result (or one whose ``dimensions_accepted`` is not true) never yields a dimension, whatever numbers the dict carries;
 * wording comes from ``visitor_messages`` (failure codes and the seven advisory flags); nothing here invents a threshold;
-* no confidence interval, no guaranteed accuracy, no percentage error (no ground truth is supplied in this phase).
+* no confidence interval, no guaranteed accuracy, no percentage error (no ground truth is supplied here).
 """
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def technical_rows(prov: dict | None) -> list:
 
 def provenance_rows(prov: dict | None, baseline_source=None) -> list:
     """[(label, text)] of what this result was computed from.  Owner digest, paths, pixels and raw hashes are never part of it (hashes: ``technical_rows``).
-    ``baseline_source`` is the ACCEPTED calibration's real provenance (measured / calibrated / file / entered); the label never claims a measurement that did not happen (F8.31D-2, M7)."""
+    ``baseline_source`` is the ACCEPTED calibration's real provenance (measured / calibrated / file / entered); the label never claims a measurement that did not happen (, M7)."""
     p = prov or {}
     c = p.get("calibration") or {}
     rows = []
@@ -206,6 +206,44 @@ def _first_failure_code(r) -> str | None:
         if isinstance(f, dict) and f.get("code"):
             return str(f["code"])
     return None
+
+
+def frame_statistics(result) -> dict:
+    """Descriptive consistency of one result, read from its own record (nothing is recomputed or filtered here).  Frame sets: ``selected`` by the visitor, ``processed`` by the
+    reconstruction, ``usable`` (gave a measurement), ``failed`` (processed without one) and ``incomplete`` (not processed because their boundaries were not all marked); ``total`` is
+    the processed count.  For each dimension: the SAMPLE standard deviation (n - 1, the convention of the three-viewpoint aggregate) of the usable values in mm, or None with fewer
+    than two."""
+    rows = [s for s in (result.get("per_frame_set") or []) if isinstance(s, dict)] if isinstance(result, dict) else []
+    used = [s for s in rows if s.get("status") == "reconstructed"]
+    r = result if isinstance(result, dict) else {}
+    tv = r.get("three_view") if isinstance(r.get("three_view"), dict) else {}
+    prov = r.get("provenance") if isinstance(r.get("provenance"), dict) else {}
+    incomplete = len(tv.get("frame_sets_excluded") or prov.get("skipped_frame_sets") or [])
+    recorded = prov.get("n_frame_sets") if isinstance(prov.get("n_frame_sets"), int) else 0
+    selected = max(len(rows) + incomplete, recorded)                    # a three-viewpoint record counts the processed sets and lists the excluded ones; a two-viewpoint record counts the selected ones
+    out = dict(usable=len(used), total=len(rows), selected=selected, processed=len(rows), failed=len(rows) - len(used), incomplete=incomplete, sd_mm={})
+    for field_name in ("width_mm", "height_mm"):
+        values = [float(s[field_name]) for s in used if _positive_finite(s.get(field_name))]
+        mean = sum(values) / len(values) if values else 0.0
+        out["sd_mm"][field_name] = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1)) if len(values) >= 2 else None
+    return out
+
+
+def frame_set_note(stats) -> str | None:
+    """One short clarification when not every selected frame set gave a measurement, else None."""
+    if stats["usable"] == stats["selected"]:
+        return None
+    done, ok = stats["processed"], stats["usable"]
+    if ok == done:
+        good = "it was usable" if done == 1 else "both usable" if done == 2 else "all usable"
+    else:
+        good = f"{ok} usable, {stats['failed']} did not pass the reconstruction checks"
+    text = f"{done} processed; {good}."
+    rest = stats["selected"] - done
+    if rest:
+        why = " because the annotations were incomplete" if stats["incomplete"] == rest else ""
+        text += f" {rest} not processed{why}."
+    return text
 
 
 def result_state(result) -> str:
@@ -250,7 +288,7 @@ def failure_card(result) -> dict | None:
     code = p["code"]
     cls = fl[0].get("failure_class")
     step = step_for_code(code)
-    steps = UT.recovery_steps(code, step)                  # F8.31D-2: typed routing; codes whose advice means "record again" lead to the room videos
+    steps = UT.recovery_steps(code, step)                  # Typed routing; codes whose advice means "record again" lead to the room videos
     if steps:
         step = steps[0]
     if step is not None:
@@ -261,6 +299,8 @@ def failure_card(result) -> dict | None:
         retry = dict(kind="fix", step="frames", label=STEP_LABEL["frames"])          # a Method J rejection: different frames are the practical correction
     actions = [dict(kind="fix", step=x, label=STEP_LABEL[x]) for x in steps] if steps else ([retry] if retry["kind"] == "fix" else [])
     import quality_feedback as QF
+    if TVR.view_of(result) is not None and p["next_step"]:               # the stock wording counts a two-viewpoint wall's videos
+        p = dict(p, next_step=p["next_step"].replace("four room videos", "six room videos"))
     return dict(code=code, what=p["what"], next_step=p["next_step"], retry=retry, actions=actions, failure_class=cls, feedback=QF.failure_item(code).to_dict(),
                 technical=[dict(code=str(f.get("code")), failure_class=f.get("failure_class"), stage=f.get("stage"), message=str(f.get("message", ""))[:400]) for f in fl][:8])
 
@@ -272,7 +312,7 @@ def build_view(result, baseline_source=None) -> dict:
     ok = state in (DONE_OK, DONE_WARN)
     r = result if isinstance(result, dict) else {}
     tv = TVR.view_of(result) if _valid_schema(result) else None                       # three-viewpoint Wall B only; None for every two-viewpoint result
-    measurements = ((("room_length", "Estimated Room Length", "width_mm"),) if tv is not None else MEASUREMENTS)
+    measurements = (MEASUREMENTS if tv is None or r.get("measurement") == "width_height" else (("room_length", "Estimated Room Length", "width_mm"),))       # a three-viewpoint wall gives width + height or the length
     width = dimension(r.get("width_mm")) if ok else None
     height = dimension(r.get("height_mm")) if ok else None
     per_set = []
@@ -353,9 +393,9 @@ LIMITATIONS_TEXT = ("Room dimensions are approximate estimates obtained from ste
                     "partially hidden corners, and manual boundary selection. The method assumes an approximately rectangular room with perpendicular walls. Results are intended for "
                     "demonstration purposes and may differ from actual measurements.")
 # (key, visitor label, wall that supplies it, result field of that wall, source description).  Each dimension comes from exactly ONE wall's own result; nothing is averaged or combined.
-ROOM_MEASUREMENTS = (("room_width", "Room Width", "A", "width_mm", "Wall A · horizontal width"),
-                     ("room_length", "Room Length", "B", "width_mm", "Wall B · horizontal width"),
-                     ("room_height", "Room Height", "A", "height_mm", "Wall A · height"))
+ROOM_MEASUREMENTS = (("room_width", "Room Width", "A", "width_mm", "Width and height measurement · horizontal width"),
+                     ("room_length", "Room Length", "B", "width_mm", "Length measurement · horizontal width"),
+                     ("room_height", "Room Height", "A", "height_mm", "Width and height measurement · height"))
 
 
 def room_view(result_a, result_b, baseline_source=None) -> dict:
@@ -364,20 +404,54 @@ def room_view(result_a, result_b, baseline_source=None) -> dict:
     src = {"A": result_a if isinstance(result_a, dict) else {}, "B": result_b if isinstance(result_b, dict) else {}}
     ok = bool(va["accepted"] and vb["accepted"])
     b3 = vb.get("three_view")                                    # Wall B measured with three viewpoints: its length is still Wall B's ``width_mm``; only the description and the statement change
-    dims = [dict(key=k, label=lab, wall=w, source=("Wall B · three-viewpoint length" if (b3 is not None and w == "B") else desc), value=dimension(src[w].get(f)) if ok else None)
+    dims = [dict(key=k, label=lab, wall=w, source=("Length measurement · three viewpoints" if (b3 is not None and w == "B") else desc), value=dimension(src[w].get(f)) if ok else None)
             for k, lab, w, f, desc in ROOM_MEASUREMENTS]
     complete = ok and all(d["value"] is not None for d in dims)
     return dict(complete=complete, title=ROOM_TITLE, dimensions=dims if complete else [], wall_a=va, wall_b=vb, limitations_title=LIMITATIONS_TITLE, limitations=TVR.LIMITATIONS if b3 is not None else LIMITATIONS_TEXT,
                 wall_b_three_view=b3)
 
 
-def room_summary_document(result_a, result_b, baseline_source=None) -> dict | None:
-    """The combined JSON the visitor may download: the three room dimensions (with the wall each one came from) plus each wall's own summary document.  No video, frame or path."""
+# (dimension name, room dimension key, wall that supplies it, per-frame-set field of that wall)
+ROOM_CONSISTENCY = (("Width", "room_width", "A", "width_mm"), ("Length", "room_length", "B", "width_mm"), ("Height", "room_height", "A", "height_mm"))
+
+
+def room_consistency(result_a, result_b) -> list:
+    """Width, length and height: the sample standard deviation (mm, or None) and the frame-set counts of the measurement that supplies each."""
+    stats = {"A": frame_statistics(result_a), "B": frame_statistics(result_b)}
+    return [dict({k: v for k, v in stats[w].items() if k != "sd_mm"}, name=name, key=key, sd_mm=stats[w]["sd_mm"][f]) for name, key, w, f in ROOM_CONSISTENCY]
+
+
+def valid_actual(value):
+    """A measured dimension typed by the visitor (cm) when it is a positive finite number, else None."""
+    return float(value) if _positive_finite(value) else None
+
+
+def validation_rows(dimensions, actual_cm) -> list:
+    """The comparison of the estimates (``room_view`` dimensions, unrounded) with the valid actual dimensions {key: cm}.  Only supplied dimensions have a row; nothing is judged."""
+    out = []
+    for d in dimensions:
+        actual = valid_actual((actual_cm or {}).get(d["key"]))
+        if actual is not None:
+            error = abs(d["value"]["cm"] - actual)
+            out.append(dict(key=d["key"], name=d["label"].replace("Room ", ""), estimated_cm=d["value"]["cm"], actual_cm=actual, absolute_error_cm=error, percentage_error=error / actual * 100.0))
+    return out
+
+
+def room_summary_document(result_a, result_b, baseline_source=None, *, actual_cm=None) -> dict | None:
+    """The combined JSON the visitor may download: the three room dimensions (with the wall each one came from), their consistency and frame-set counts, each wall's own summary document
+    and, only when actual dimensions were supplied, the comparison with them.  No video, frame or path."""
     rv = room_view(result_a, result_b, baseline_source)
     if not rv["complete"]:
         return None
     doc = dict(schema=ROOM_SCHEMA,
                dimensions={d["key"]: dict({k: d["value"][k] for k in ("mm", "cm", "m")}, source=d["source"]) for d in rv["dimensions"]},
+               consistency={c["key"]: dict(sample_standard_deviation_mm=c["sd_mm"], sample_standard_deviation_cm=None if c["sd_mm"] is None else c["sd_mm"] / 10.0,
+                                           frame_sets=dict(selected=c["selected"], processed=c["processed"], usable=c["usable"], failed=c["failed"], not_processed_incomplete=c["incomplete"]))
+                            for c in room_consistency(result_a, result_b)},
                walls=dict(wall_a=summary_document(result_a, baseline_source), wall_b=summary_document(result_b, baseline_source)),
                note=rv["limitations"])
+    rows = validation_rows(rv["dimensions"], actual_cm)
+    if rows:
+        doc["validation"] = dict(note="Actual dimensions were entered after the measurement and are used only for this comparison; no estimate depends on them.",
+                                 dimensions={r["key"]: {k: r[k] for k in ("estimated_cm", "actual_cm", "absolute_error_cm", "percentage_error")} for r in rows})
     return json.loads(json.dumps(doc, allow_nan=False))
