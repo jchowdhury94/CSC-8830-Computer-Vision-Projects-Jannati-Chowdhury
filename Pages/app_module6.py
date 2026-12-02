@@ -699,10 +699,11 @@ def part_b_setup(data, results):
 
 def part_b_correspondences(data, results):
     st.header("2. Corresponding Feature Points", anchor=False)
-    st.write("Eight corresponding points were used: four book cover corners (P1–P4) and four interior feature "
-             "points (P5–P8). The four corners were selected in View 1, and the remaining corresponding points were "
-             "identified automatically. All corresponding points were verified, and missing or inaccurate positions "
-             "were manually selected or corrected before reconstruction.")
+    st.write("Eight corresponding points were used: four book-cover corners (P1–P4) and four interior feature "
+             "points (P5–P8). The initial corner positions in all four views were obtained through assisted visual "
+             "identification and subsequently manually reviewed and verified. The interior feature points were "
+             "identified automatically using SIFT feature matching and RANSAC. All eight corresponding points were "
+             "verified before reconstruction, and no interior point required manual correction.")
     part_b_image(results.REVISED / "part_b_correspondence_views.png",
                  "Corresponding points P1–P8 across four viewpoints.")
     st.subheader("Corresponding Landmark Close-ups", anchor=False)

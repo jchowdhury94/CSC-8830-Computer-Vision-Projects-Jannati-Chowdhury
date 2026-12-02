@@ -143,20 +143,24 @@ class PartBNavigationTests(unittest.TestCase):
 
     def test_corresponding_points_text_and_figure_in_section_2(self):
         text = " ".join(m.value for m in self.app.markdown)
-        self.assertIn("Eight corresponding points were used: four book cover corners (P1–P4) and four interior "
-                      "feature points (P5–P8). The four corners were selected in View 1, and the remaining "
-                      "corresponding points were identified automatically. All corresponding points were verified, and "
-                      "missing or inaccurate positions were manually selected or corrected before reconstruction.", text)
+        approved = ("Eight corresponding points were used: four book-cover corners (P1–P4) and four interior "
+                    "feature points (P5–P8). The initial corner positions in all four views were obtained through "
+                    "assisted visual identification and subsequently manually reviewed and verified. The interior "
+                    "feature points were identified automatically using SIFT feature matching and RANSAC. All eight "
+                    "corresponding points were verified before reconstruction, and no interior point required manual "
+                    "correction.")
+        self.assertIn(approved, text)
+        other_text = text.replace(approved, "", 1)
         captions = " ".join([c.value for c in self.app.caption]
                             + [c for i in self.app.get("image") for c in (img.caption for img in i.proto.imgs)])
         self.assertIn("Corresponding points P1–P8 across four viewpoints.", captions)
         self.assertNotIn("Cyan", captions)
-        visible = " ".join([text, captions] + [t.value.to_string() for t in self.app.table]
+        visible = " ".join([other_text, captions] + [t.value.to_string() for t in self.app.table]
                            + [e.label for e in self.app.expander]).lower()
         for word in ("predict", "sift", "ransac", "homography", "15 pixels"):
             self.assertNotIn(word, visible)
         for word in ("assisted visual identification", "AI", "assistant"):
-            self.assertNotIn(word, text)
+            self.assertNotIn(word, other_text)
 
     def test_no_values_from_the_previous_experiment(self):
         text = " ".join([m.value for m in self.app.markdown] + [c.value for c in self.app.caption]
