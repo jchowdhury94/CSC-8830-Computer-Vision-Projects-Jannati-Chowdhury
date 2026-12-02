@@ -186,7 +186,7 @@ def wrapping_equations(key, equations):
             st.markdown(rf"$\displaystyle {boxed(equation)}$")
 
 
-# Technical notes kept for the lab report (not shown on the results page).
+# Technical notes (not shown on the results page).
 # Setup: frame resolution 1080 × 1920 pixels; Shi–Tomasi corner detection; pyramidal Lucas–Kanade; 21 × 21 pixel tracking
 #   window; maximum pyramid level 3. Lost features are removed without replacement.
 # Inference: direction is determined by the signs and relative values of u and v; displacement is the movement between
